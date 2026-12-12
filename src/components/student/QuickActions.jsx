@@ -159,10 +159,10 @@ function QuickActions() {
       ref={rootRef}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
-      className="fixed bottom-20 right-12 z-50 h-0 w-0"
+      className="fixed bottom-16 right-10 z-50 h-0 w-0"
     >
       <div
-        className={`absolute -right-9 -top-[30px] flex items-start rounded-[28px] p-2 ring-1 transition-all duration-300 ${
+        className={`absolute -right-[30px] -top-6 flex items-start rounded-[28px] p-2 ring-1 transition-all duration-300 ${
           open
             ? "bg-white shadow-[0_14px_34px_rgba(6,66,75,0.22)] ring-[#D9E8E6]"
             : "bg-transparent ring-transparent"
@@ -215,7 +215,7 @@ function QuickActions() {
         </nav>
 
         <div
-          className="h-14 w-14 shrink-0"
+          className="h-11 w-11 shrink-0"
           aria-hidden="true"
         />
       </div>
@@ -227,7 +227,7 @@ function QuickActions() {
           aria-expanded={open}
           aria-label={translateValue(open ? "Close quick actions" : "Open quick actions")}
           title={translateValue("Quick actions")}
-          className={`flex h-14 w-14 items-center justify-center rounded-full ring-4 ring-white shadow-[0_8px_20px_rgba(6,66,75,0.28)] transition-all duration-300 hover:scale-105 focus-visible:outline-none focus-visible:ring-[#FFD36B] ${
+          className={`flex h-11 w-11 items-center justify-center rounded-full ring-2 ring-white shadow-[0_4px_12px_rgba(6,66,75,0.18)] transition-all duration-300 hover:scale-105 focus-visible:outline-none focus-visible:ring-[#FFD36B] ${
             open
               ? "bg-[#06424B] text-[#FFAB0B]"
               : "bg-[#FFAB0B] text-[#06424B]"
@@ -239,9 +239,9 @@ function QuickActions() {
             }`}
           >
             {open ? (
-              <X className="h-6 w-6" />
+              <X className="h-[18px] w-[18px]" />
             ) : (
-              <QuickIcon className="h-7 w-7" />
+              <QuickIcon className="h-5 w-5" />
             )}
           </span>
         </button>

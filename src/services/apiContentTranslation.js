@@ -653,7 +653,12 @@ function getTranslationEndpoint() {
   return `${API_BASE_URL}${TRANSLATION_API_PATH.startsWith("/") ? "" : "/"}${TRANSLATION_API_PATH}`;
 }
 
-async function requestTranslations(texts, mimeType) {
+async function requestTranslations(
+  texts,
+  mimeType,
+  sourceLanguage = SOURCE_LANGUAGE,
+  targetLanguage = TARGET_LANGUAGE,
+) {
   // Enforce backend validation limits before sending any request.
   if (!Array.isArray(texts) || texts.length > MAX_BACKEND_ITEMS_PER_REQUEST) {
     throw new Error(
@@ -699,12 +704,12 @@ async function requestTranslations(texts, mimeType) {
         "Content-Type": "application/json",
         Accept: "application/json",
         Authorization: `Bearer ${String(token).replace(/^Bearer\s+/i, "")}`,
-        "Accept-Language": TARGET_LANGUAGE,
+        "Accept-Language": targetLanguage,
       },
       body: JSON.stringify({
         texts,
-        sourceLanguage: SOURCE_LANGUAGE,
-        targetLanguage: TARGET_LANGUAGE,
+        sourceLanguage,
+        targetLanguage,
         mimeType,
       }),
     });
@@ -1520,4 +1525,195 @@ if (typeof window !== "undefined") {
       }
     }
   );
+}
+
+// ---------------------------------------------------------------------------
+// Display-text translation for responses whose shape the generic field rules
+// do not fit (for example POST /api/chatbot/ask: its "answer", role names and
+// string arrays are user-facing prose). Callers pass the exact user-facing
+// strings; the same caches, batching and persistent store are used, and the
+// UI reads the result with translateValue() / getLocalizedValue().
+//
+// Two directions:
+//   - English source text, French active  → English → French (as above).
+//   - French source text,  English active → French → English. AI replies can
+//     come back in French (for example when the question was asked in French),
+//     so French-looking text is translated with sourceLanguage "fr" and stored
+//     as the same English/French pair, which lets translateValue() show the
+//     English text under English and the original under French.
+// ---------------------------------------------------------------------------
+
+const FRENCH_MARKERS =
+  /\b(?:le|la|les|des|du|une|est|sont|et|vous|votre|vos|pour|avec|dans|sur|que|qui|pas|cette|ces|aux|mais|être|avez|êtes|nous|leur|très|plus|comme|selon|cours|compétences)\b/giu;
+const ENGLISH_MARKERS =
+  /\b(?:the|and|you|your|is|are|to|of|in|with|for|on|that|this|have|be|or|but|from|as|at|by|it|course|skills)\b/gi;
+const FRENCH_LETTERS = /[éèêëàâîïôûùüçœÉÈÊÀÂÎÔÛÇ]/gu;
+
+/** Heuristic: true when a sentence-like text reads as French rather than English. */
+export function looksFrench(text) {
+  const value = String(text || "");
+  if (value.length < 12 || !/\s/.test(value)) return false;
+  const french = (value.match(FRENCH_MARKERS) || []).length;
+  const english = (value.match(ENGLISH_MARKERS) || []).length;
+  const accents = (value.match(FRENCH_LETTERS) || []).length;
+  const score = french + Math.min(accents, 6) * 0.5;
+  return score >= 2 && score > english * 1.2;
+}
+
+// French-source texts seen in this session, so switching to English later can
+// translate them in the background.
+const frenchSourceTexts = new Set();
+const MAX_FRENCH_SOURCE_TEXTS = 4000;
+
+function rememberFrenchSource(text) {
+  if (frenchSourceTexts.has(text)) frenchSourceTexts.delete(text);
+  frenchSourceTexts.add(text);
+  while (frenchSourceTexts.size > MAX_FRENCH_SOURCE_TEXTS) {
+    frenchSourceTexts.delete(frenchSourceTexts.values().next().value);
+  }
+}
+
+const normalizeLanguageCode = (language) =>
+  String(language || "en").toLowerCase().split("-")[0];
+
+const displayCandidate = (text) => ({
+  path: [],
+  text,
+  mimeType: isHtmlContent(text) ? "text/html" : "text/plain",
+});
+
+/** French → English for French-source texts that have no English yet. */
+async function translateFrenchSourceToEnglish(texts) {
+  await hydrateDynamicTranslationStore();
+
+  const pending = [...new Set(texts)].filter(
+    (text) =>
+      text.length <= MAX_BACKEND_TEXT_LENGTH &&
+      getDynamicTranslation(text, "en") === undefined,
+  );
+
+  let index = 0;
+  while (index < pending.length) {
+    let batch = pending.slice(index, index + MAX_TEXTS_PER_REQUEST);
+
+    // Keep each request inside the documented character budget.
+    while (
+      batch.length > 1 &&
+      batch.reduce((total, text) => total + text.length, 0) > MAX_CHARACTERS_PER_REQUEST
+    ) {
+      batch = batch.slice(0, Math.ceil(batch.length / 2));
+    }
+
+    const english = await requestTranslations(batch, "text/plain", "fr", "en");
+
+    english.forEach((englishText, index) => {
+      if (typeof englishText === "string" && englishText.trim() && englishText !== batch[index]) {
+        rememberDynamicTranslation(englishText, batch[index]);
+      }
+    });
+
+    index += batch.length;
+  }
+}
+
+/**
+ * Prepares user-facing API strings for the active language and resolves when
+ * they are ready (or when translation is unavailable; the original text then
+ * stays visible). Never changes the caller's data: the UI reads the result
+ * with translateValue(text). Safe to call with duplicates, empty values and
+ * non-strings; IDs, URLs and numbers should simply not be passed.
+ */
+export async function translateDisplayTexts(
+  texts,
+  language = i18n.resolvedLanguage || i18n.language || "en",
+) {
+  if (!TRANSLATION_ENABLED || !Array.isArray(texts)) return;
+
+  const unique = [
+    ...new Set(
+      texts.filter(
+        (text) =>
+          typeof text === "string" &&
+          text.trim() &&
+          text.length <= MAX_TRANSLATABLE_TEXT_LENGTH &&
+          /[\p{L}]/u.test(text),
+      ),
+    ),
+  ];
+  if (!unique.length) return;
+
+  const french = unique.filter(looksFrench);
+  const english = unique.filter((text) => !french.includes(text));
+  french.forEach(rememberFrenchSource);
+
+  // English source text is registered so a later French selection prepares it.
+  english.forEach((text) => {
+    const candidate = displayCandidate(text);
+    const key = `${candidate.mimeType}|${candidate.text}`;
+    if (registeredApiTexts.has(key)) registeredApiTexts.delete(key);
+    registeredApiTexts.set(key, candidate);
+  });
+  while (registeredApiTexts.size > MAX_REGISTERED_TEXTS) {
+    registeredApiTexts.delete(registeredApiTexts.keys().next().value);
+  }
+
+  try {
+    if (normalizeLanguageCode(language) === TARGET_LANGUAGE) {
+      if (english.length) {
+        await translateUniqueTexts(english.map(displayCandidate), { strict: false });
+      }
+    } else if (french.length) {
+      await translateFrenchSourceToEnglish(french);
+    }
+  } catch (error) {
+    if (!warnedAboutTranslationFailure) {
+      warnedAboutTranslationFailure = true;
+      console.warn("Skill Next display text could not be translated; the original text stays visible.", error);
+    }
+  } finally {
+    notifyDynamicTranslationsUpdated();
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("skillnext-language-changed", (event) => {
+    // French-source content already on screen: prepare its English text.
+    if (event.detail?.language !== TARGET_LANGUAGE && frenchSourceTexts.size) {
+      void translateFrenchSourceToEnglish([...frenchSourceTexts])
+        .catch((error) => {
+          console.warn("French content could not be translated to English.", error);
+        })
+        .finally(notifyDynamicTranslationsUpdated);
+    }
+  });
+}
+
+/**
+ * Generic API responses under a non-French language: French-authored
+ * user-facing fields (the same fields the English → French flow uses) are
+ * translated to English in the background; the response itself is returned
+ * unchanged and pages using getLocalizedValue() / translateValue() update when
+ * the translations arrive.
+ */
+export function prepareFrenchSourceContent(data) {
+  if (!TRANSLATION_ENABLED) return;
+  if (typeof data !== "string" && !Array.isArray(data) && !isPlainObject(data)) return;
+
+  const french = collectTranslatablePaths(data)
+    .map((candidate) => candidate.text)
+    .filter((text) => isPlainDisplayText(text) && looksFrench(text));
+  if (!french.length) return;
+
+  french.forEach(rememberFrenchSource);
+  if (normalizeLanguageCode(i18n.resolvedLanguage || i18n.language) === TARGET_LANGUAGE) return;
+
+  void translateFrenchSourceToEnglish(french)
+    .catch((error) => {
+      console.warn("French API content could not be translated to English.", error);
+    })
+    .finally(notifyDynamicTranslationsUpdated);
+}
+
+function isPlainDisplayText(text) {
+  return typeof text === "string" && !isHtmlContent(text);
 }

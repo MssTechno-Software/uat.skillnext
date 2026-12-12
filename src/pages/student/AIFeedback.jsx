@@ -18,6 +18,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { translateValue } from "../../i18n";
 import { translateApiContent } from "../../services/apiContentTranslation";
 import {
+  isOwnInterviewState,
   readInterviewFeedback,
   saveInterviewFeedback,
   saveInterviewSession,
@@ -216,6 +217,8 @@ function SelfIntroductionFeedback({ state }) {
     if (canContinue) {
       navigate("/student/ai-practice/self-introduction", {
         state: {
+          // Owner of this state (checked by the practice page).
+          studentId: state?.studentId,
           continueAfterSubmission: true,
           fromQuestionId: questionId,
           submittedQuestionIds,
@@ -694,6 +697,10 @@ function AIFeedback() {
   }
 
   if (state?.mode === "self-introduction-api") {
+    // History state outlives logout: never show another student's answer or evaluation.
+    if (!isOwnInterviewState(state)) {
+      return <Navigate to="/student/ai-practice/self-introduction" replace />;
+    }
     return (
       <div data-a11y-page="ai-feedback">
         <SelfIntroductionFeedback state={state} />

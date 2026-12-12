@@ -1,5 +1,7 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import SearchResults from "../pages/student/SearchResults";
+import Loader from "../components/Loader";
 
 // Common layout for all student pages
 import StudentLayout from "../components/student/StudentLayout";
@@ -38,6 +40,21 @@ import Certificates from "../pages/student/Certificates";
 import Calendar from "../pages/student/Calendar";
 import StudentSettings from "../pages/student/StudentSettings";
 import HelpSupport from "../pages/student/HelpSupport";
+
+// AI Career Assistant (a drawer, see StudentLayout) and Job Openings.
+// Lazy loaded so the existing pages do not load their code.
+const CareerAssistantRedirect = lazy(() => import("../pages/student/career/CareerAssistant"));
+const CareerJobsPage = lazy(() => import("../pages/student/career/CareerJobsPage"));
+const CareerRoadmapVisualizer = lazy(() => import("../pages/student/career/CareerRoadmapVisualizer"));
+const SkillGapComparison = lazy(() => import("../pages/student/career/SkillGapComparison"));
+
+function CareerPage({ children }) {
+  return (
+    <Suspense fallback={<Loader open blur={false} />}>
+      {children}
+    </Suspense>
+  );
+}
 
 function StudentRoutes() {
   return (
@@ -141,6 +158,19 @@ function StudentRoutes() {
 
         {/* Help and Support */}
         <Route path="support" element={<HelpSupport />} />
+
+        {/* Job Openings */}
+        <Route path="career/jobs" element={<CareerPage><CareerJobsPage /></CareerPage>} />
+
+        {/* Career Roadmap Visualizer (sidebar) and Skill Gap & Salary
+            Comparison (opened from the assistant's Roles & Pay tab) */}
+        <Route path="career/roadmap" element={<CareerPage><CareerRoadmapVisualizer /></CareerPage>} />
+        <Route path="career/skill-gap" element={<CareerPage><SkillGapComparison /></CareerPage>} />
+
+        {/* Former career pages (overview, profile, explore, skills, assistant): their content now lives in the AI Career Assistant
+            drawer, so old links open it. */}
+        <Route path="career" element={<CareerPage><CareerAssistantRedirect /></CareerPage>} />
+        <Route path="career/*" element={<CareerPage><CareerAssistantRedirect /></CareerPage>} />
       </Route>
 
       {/* Redirect invalid student routes to Dashboard */}

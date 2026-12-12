@@ -2210,3 +2210,30 @@ html[data-a11y-contrast="high"] body [data-a11y-page="self-introduction"] button
 html[data-a11y-contrast="high"] body [data-a11y-region="self-introduction-start-dialog"] svg {
   color: currentColor !important;
 }
+
+/* ---------------------------------------------------------------------------
+ * Shared theme tokens and fixes (both themes).
+ * Classes written as Tailwind "!" utilities cannot be overridden from this
+ * file, so shared components that need them (Btn renders as a link too, where
+ * a { color: inherit } would otherwise win) use a CSS variable instead:
+ *   !text-[var(--sn-ink-teal,#06424B)]
+ * ------------------------------------------------------------------------- */
+html[data-a11y-contrast="dark"] { --sn-ink-teal: #8BE2D9; }
+html[data-a11y-contrast="high"] { --sn-ink-teal: #000000; }
+
+/* High contrast: gold controls inside teal panels keep dark text (the panel
+ * rule above makes every descendant text colour white). */
+html[data-a11y-contrast="high"] body [class~="bg-[#06424B]"] [class~="bg-[#FFAB0B]"],
+html[data-a11y-contrast="high"] body [class~="bg-[#06424B]"] [class~="bg-[#FFAB0B]"] * {
+  color: #000000 !important;
+}
+/* High contrast: translucent chips on teal panels stay see-through with a
+ * white outline, so their white text stays on teal. */
+html[data-a11y-contrast="high"] body [class~="bg-[#06424B]"] [class*="bg-white/"] {
+  background-color: transparent !important;
+  border-color: #FFFFFF !important;
+}
+/* Contrast: a sidebar link inside a teal row (teacher Course Explorer parent) stays white. */
+html[data-a11y-contrast="high"] [data-a11y-region="sidebar"] nav [class*="bg-[#06424B]"] a:not([class*="bg-["]) {
+  color: #FFFFFF !important;
+}

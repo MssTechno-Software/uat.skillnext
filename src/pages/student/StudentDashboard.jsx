@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import StudentPageHeader from "../../components/student/StudentPageHeader";
+import { openCareerAssistant } from "./career/assistant/assistantPanelStore";
 import {
+  Btn,
   Card,
   EmptyState,
   IconBadge,
@@ -20,6 +22,7 @@ import { getStudentDashboard } from "../../api/dashboard.api";
 import { getApiErrorMessage } from "../../utils/apiErrorHandler";
 import {
   ArrowUpRight,
+  Bot,
   CalendarDays,
   CalendarClock,
   CheckCircle2,
@@ -869,16 +872,20 @@ function StudentDashboard() {
                 {translateValue("Follow these steps for every enrolled course.")}</p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex min-w-0 flex-nowrap items-center gap-2 sm:gap-3">
+              <div className="flex min-w-0 flex-nowrap items-center gap-2 sm:gap-2.5">
                 {continueCourse ? (
                   <LinkButton
                     to={`/student/my-learning?course=${encodeURIComponent(continueCourse.courseId)}`}
                     variant="gold"
                     size="sm"
                     icon={PlayCircle}
+                    className="min-w-0 max-w-[280px] max-sm:px-3 [&>svg]:shrink-0"
+                    title={`${translateValue("Continue:")} ${translateValue(continueCourse.fullName)}`}
                   >
-                    {translateValue("Continue:")}{" "}{translateValue(continueCourse.fullName)}
+                    <span className="truncate">
+                      {translateValue("Continue:")}{" "}{translateValue(continueCourse.fullName)}
+                    </span>
                   </LinkButton>
                 ) : (
                   <LinkButton
@@ -886,21 +893,30 @@ function StudentDashboard() {
                     variant="gold"
                     size="sm"
                     icon={Compass}
+                    className="min-w-0 max-sm:px-3 [&>svg]:shrink-0"
                   >
-                    {translateValue("Start learning")}</LinkButton>
+                    <span className="truncate">
+                      {translateValue("Start learning")}
+                    </span>
+                  </LinkButton>
                 )}
 
                 <LinkButton
                   to="/student/my-analytics"
                   variant="gold"
                   iconRight={TrendingUp}
+                  className="shrink-0 max-sm:h-9 max-sm:px-2.5"
+                  title={translateValue("View My Analytics")}
                 >
-                  {translateValue("View My Analytics")}</LinkButton>
+                  <span className="max-sm:sr-only">
+                    {translateValue("View My Analytics")}
+                  </span>
+                </LinkButton>
               </div>
 
               <div
                 data-a11y-region="progress-summary"
-                className="flex items-center gap-3 rounded-[18px] border border-white/10 bg-white/[0.08] py-2 pl-2.5 pr-4"
+                className="flex shrink-0 items-center gap-3 rounded-[18px] border border-white/10 bg-white/[0.08] py-2 pl-2.5 pr-4 max-sm:gap-2 max-sm:py-1.5 max-sm:pl-1.5 max-sm:pr-3"
               >
                 <MiniRing percent={overallPercent} />
 
@@ -993,6 +1009,35 @@ function StudentDashboard() {
                 </div>
               ))}
             </div>
+          </Card>
+
+          {/* AI Career Assistant entry point (opens the chat drawer). */}
+          <Card className="relative mt-3 flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:gap-4 sm:px-6">
+            <span className="absolute left-0 top-4 h-9 w-1 rounded-r-full bg-[#FFAB0B]" />
+
+            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+              <IconBadge icon={Bot} tone="teal" size="sm" />
+
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#2F4A4E]">
+                  {translateValue("AI Career Assistant")}
+                </p>
+
+                <p className="mt-0.5 text-xs leading-5 text-[#6C8589]">
+                  {translateValue("Get guidance on career paths, skills, job opportunities and your learning roadmap.")}
+                </p>
+              </div>
+            </div>
+
+            <Btn
+              size="sm"
+              iconRight={ArrowUpRight}
+              onClick={openCareerAssistant}
+              aria-haspopup="dialog"
+              className="shrink-0 self-start !text-[13px] !font-bold sm:self-auto"
+            >
+              {translateValue("Open AI Assistant")}
+            </Btn>
           </Card>
         </section>
 

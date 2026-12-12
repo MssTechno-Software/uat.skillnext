@@ -29,6 +29,9 @@ import {
   FileText,
   Users,
   ClipboardCheck,
+  BriefcaseBusiness,
+  Route,
+  Scale,
 } from "lucide-react";
 
 import { getUserRole, clearAuthSession } from "../services/authSession";
@@ -94,6 +97,27 @@ const studentNavigation = [
         label: "Interview Prep",
         path: "/student/ai-practice",
         icon: Brain,
+      },
+    ],
+  },
+  {
+    // The assistant itself opens from the floating ball (CareerAssistantBall).
+    title: "AI CAREER ASSISTANT",
+    items: [
+      {
+        label: "Career Roadmap Visualizer",
+        path: "/student/career/roadmap",
+        icon: Route,
+      },
+      {
+        label: "Skill Gap & Salary Comparison",
+        path: "/student/career/skill-gap",
+        icon: Scale,
+      },
+      {
+        label: "Job Openings",
+        path: "/student/career/jobs",
+        icon: BriefcaseBusiness,
       },
     ],
   },
@@ -345,7 +369,7 @@ function SidebarLink({
             />
 
             {openSidebar && (
-              <span className={`min-w-0 flex-1 truncate ${textColor}`}>
+              <span className={`min-w-0 flex-1 break-words leading-[1.3] ${textColor}`}>
                 {translateValue(item.label)}
               </span>
             )}
@@ -772,7 +796,7 @@ const handleLogout = async () => {
                             />
 
                             {openSidebar && (
-                              <span className="min-w-0 flex-1 truncate">
+                              <span className="min-w-0 flex-1 break-words leading-[1.3]">
                                 {translateValue(item.label)}
                               </span>
                             )}

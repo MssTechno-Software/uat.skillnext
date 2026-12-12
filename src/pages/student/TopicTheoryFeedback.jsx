@@ -17,9 +17,11 @@ import {
 import { translateValue } from "../../i18n";
 import { PageShell } from "../../components/student/ui";
 import {
+  isOwnInterviewState,
   readInterviewSession,
   saveInterviewSession,
 } from "../../data/interviewPrepSession";
+import { SUBMISSION_MESSAGES } from "../../api/aiSubmissionStatus";
 
 const COURSES_PATH = "/student/ai-practice/topic-theory";
 const INTERVIEW_PATH = "/student/ai-practice/topic-theory/interview";
@@ -170,7 +172,8 @@ function TopicTheoryFeedback() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const state = location.state || {};
+  // History state outlives logout: only the signed-in student's own feedback is shown.
+  const state = isOwnInterviewState(location.state) ? location.state : {};
   const payload = state.submitPayload || {};
   const evaluation = state.evaluation || payload.evaluation || {};
 
@@ -180,6 +183,8 @@ function TopicTheoryFeedback() {
   const answer = state.answer || "";
 
   const score = Number(evaluation.overall_score ?? 0);
+  // Answer saved after a timeout, but no evaluation was returned.
+  const evaluationUnavailable = state.evaluationUnavailable === true;
   const scores = evaluation.scores || {};
 
   const session = state.session || readInterviewSession();
@@ -431,14 +436,18 @@ function TopicTheoryFeedback() {
               </p>
 
               <h2 className="mt-2 text-3xl font-extrabold">
-                {Number.isFinite(score) ? score : 0}
+                {evaluationUnavailable ? "—" : Number.isFinite(score) ? score : 0}
                 <span className="ml-1 text-sm font-semibold text-[#B9D8D2]">
                   / 100
                 </span>
               </h2>
 
-              <p className="mt-2 text-sm text-[#D5E6E2]">
-                {translateValue("Your answer evaluation is ready.")}
+              <p className="mt-2 text-sm text-[#D5E6E2]" role={evaluationUnavailable ? "status" : undefined}>
+                {translateValue(
+                  evaluationUnavailable
+                    ? SUBMISSION_MESSAGES.savedWithoutEvaluation
+                    : "Your answer evaluation is ready."
+                )}
               </p>
             </div>
 

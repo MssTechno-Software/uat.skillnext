@@ -2,6 +2,7 @@
 import API from "./axiosInstance";
 import { preloadApiContentTranslation } from "../services/apiContentTranslation";
 import i18n from "../i18n";
+import { AI_EVALUATION_TIMEOUT_MS } from "./aiSubmissionStatus";
 
 const COURSE_THEORY_BASE = "/api/course-theory";
 
@@ -114,6 +115,8 @@ export async function submitCourseTheoryAnswer(
     },
     {
       requiresAuth: true,
+      // AI evaluation runs inside this request; allow more than the 30 s default.
+      timeout: AI_EVALUATION_TIMEOUT_MS,
     }
   );
 

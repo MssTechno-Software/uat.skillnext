@@ -20,13 +20,13 @@ const variants = {
     "bg-[#FFAB0B] !text-[#06424B] hover:bg-[#FFC13D] hover:-translate-y-0.5 shadow-[0_5px_14px_rgba(255,171,11,0.22)]",
 
   outline:
-    "border border-[#D5E0E2] bg-white !text-[#06424B] hover:border-[#06424B] hover:bg-[#F5F9F9]",
+    "border border-[#D5E0E2] bg-white !text-[var(--sn-ink-teal,#06424B)] hover:border-[#06424B] hover:bg-[#F5F9F9]",
 
   light:
     "border border-white/20 bg-white/10 !text-white hover:bg-white/20",
 
   soft:
-    "border border-[#DCE9E9] bg-[#E8F0F1] !text-[#06424B] hover:bg-[#DDE9EA]",
+    "border border-[#DCE9E9] bg-[#E8F0F1] !text-[var(--sn-ink-teal,#06424B)] hover:bg-[#DDE9EA]",
 };
 
 const sizes = {
@@ -525,7 +525,7 @@ export function BackLink({
         rounded-xl border border-[#E0E8E9]
         bg-white px-4 py-2.5
         text-[13px] font-semibold
-        !text-[#06424B] !no-underline
+        !text-[var(--sn-ink-teal,#06424B)] !no-underline
         shadow-[0_2px_8px_rgba(6,66,75,0.04)]
         transition-all duration-200
         hover:-translate-y-0.5

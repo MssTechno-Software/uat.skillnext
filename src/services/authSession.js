@@ -1,3 +1,5 @@
+import { removeInterviewStorage } from "../data/interviewStorageKeys";
+
 const SESSION_KEYS = Object.freeze({
   accessToken: "skillnext.accessToken",
   refreshToken: "skillnext.refreshToken",
@@ -100,6 +102,10 @@ export const clearAuthSession = () => {
     Object.values(SESSION_KEYS).forEach((key) => {
       storage?.removeItem(key);
     });
+
+    // AI Interview Prep data belongs to the signed-in student: remove it too
+    // (only its own keys; other application data is untouched).
+    removeInterviewStorage(storage);
   } catch {
     // Storage unavailable
   }

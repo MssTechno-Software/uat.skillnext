@@ -30,6 +30,13 @@ import {
 } from "../../api/selfIntroduction.api";
 import { translateApiContent } from "../../services/apiContentTranslation";
 import { getUserId } from "../../services/authSession";
+import { isOwnInterviewState } from "../../data/interviewPrepSession";
+import {
+  SUBMISSION_MESSAGES,
+  checkPendingSubmission,
+  createPendingSubmission,
+  isSubmissionOutcomeUnknown,
+} from "../../api/aiSubmissionStatus";
 import { getApiErrorMessage } from "../../utils/apiErrorHandler";
 import StudentPageHeader from "../../components/student/StudentPageHeader";
 import { BackLink, Card, PageShell } from "../../components/student/ui";
@@ -417,13 +424,16 @@ function SelfIntroductionPractice() {
   const navigate = useNavigate();
   const studentId = getUserId();
 
-  const routeIntentRef = useRef(location.state || null);
+  // History state outlives logout: only the signed-in student's own state is used.
+  const routeIntentRef = useRef(isOwnInterviewState(location.state) ? location.state : null);
   const speechBaselineRef = useRef("");
   const answerRef = useRef("");
   const draftsRef = useRef({}); // per-question drafts, no re-render needed
   const initialLoadStartedRef = useRef(false);
   const submissionLockRef = useRef(false);
   const autoSubmitTriggeredRef = useRef(false);
+  // A timed-out submission whose outcome is not confirmed yet (see aiSubmissionStatus.js).
+  const pendingSubmissionRef = useRef(null);
 
   const {
     transcript: speechTranscript,
@@ -780,7 +790,104 @@ function SelfIntroductionPractice() {
     setSubmissionError("");
     setVoiceMessage(automatic ? MESSAGES.autoSubmitting : MESSAGES.submitting);
 
+    // Local working copies, committed to state when feedback opens.
+    let currentQuestions = questions;
+    let currentSubmittedIds = submittedQuestionIds.map(String);
+    let currentDailyLimit = dailyLimit;
+
+    const markSubmitted = (questionId) => {
+      const id = String(questionId);
+      // Reuse the questions already loaded for this interview. The successful
+      // submission updates only the local attempted flag; no refetch.
+      currentQuestions = currentQuestions.map((question) =>
+        String(question.question_id) === id
+          ? { ...question, attempted_status: true }
+          : question
+      );
+      currentSubmittedIds = [...new Set([...currentSubmittedIds, id])];
+      delete draftsRef.current[id];
+    };
+
+    // Existing daily-limit endpoint: the only backend signal for whether a
+    // timed-out answer was saved (submitted_today grows when it is).
+    const fetchLatestLimit = async () => {
+      const value = normalizeDailyLimit(await getSelfIntroductionDailyLimit(studentId));
+      return { count: value.submittedToday, value };
+    };
+
+    const openFeedback = (question, answerText, submitPayload, evaluationError = "") => {
+      markSubmitted(question.question_id);
+      setSubmittedQuestionIds(currentSubmittedIds);
+      setQuestions(currentQuestions);
+      setQuestionsLoaded(true);
+      setDailyLimit(currentDailyLimit);
+
+      const index = sortedQuestions.findIndex(
+        (item) => String(item.question_id) === String(question.question_id),
+      );
+
+      navigate("/student/ai-practice/feedback", {
+        state: {
+          mode: "self-introduction-api",
+          title: "Self-Introduction Evaluation",
+          // Owner of this state; other students never see it (see AIFeedback).
+          studentId: String(studentId),
+          question,
+          questionId: question.question_id,
+          answer: answerText,
+          // The submit-answer API already returns the evaluation in its response.
+          evaluationPayload: submitPayload,
+          submitPayload,
+          ...(evaluationError ? { evaluationError } : {}),
+          questionNumber: index >= 0 ? index + 1 : questionNumber,
+          totalQuestions,
+          questions: currentQuestions,
+          submittedQuestionIds: currentSubmittedIds,
+          dailyLimit: currentDailyLimit,
+        },
+      });
+    };
+
+    const keepAnswering = (message) => {
+      setDailyLimit(currentDailyLimit);
+      setSubmissionError(message);
+      setPhase("answer");
+      setVoiceMessage(message);
+    };
+
+    let baselineCount = null;
+
     try {
+      // An earlier submission timed out without a confirmed outcome:
+      // verify it before anything is submitted again (never auto-retried).
+      const pending = pendingSubmissionRef.current;
+      if (pending) {
+        const result = await checkPendingSubmission(pending, fetchLatestLimit);
+        if (result.value) currentDailyLimit = result.value;
+
+        if (result.status === "processing") {
+          keepAnswering(SUBMISSION_MESSAGES.processing);
+          return;
+        }
+
+        pendingSubmissionRef.current = null;
+
+        if (result.status === "saved") {
+          const savedQuestion = sortedQuestions.find(
+            (question) => String(question.question_id) === pending.questionId,
+          );
+          if (!savedQuestion || pending.questionId === String(activeQuestion.question_id)) {
+            // This answer was already saved: show it instead of submitting it twice.
+            openFeedback(savedQuestion || activeQuestion, pending.answer, null, SUBMISSION_MESSAGES.savedWithoutEvaluation);
+            return;
+          }
+          // The earlier answer belonged to another question: record it, then continue.
+          markSubmitted(pending.questionId);
+        }
+      }
+
+      baselineCount = currentDailyLimit?.submittedToday ?? null;
+
       const submitPayload = await submitSelfIntroductionAnswer(
         studentId,
         activeQuestion.question_id,
@@ -788,52 +895,37 @@ function SelfIntroductionPractice() {
       );
 
       setSubmitStage("evaluating");
-      const submittedId = String(activeQuestion.question_id);
-      const nextSubmittedIds = [...new Set([...submittedQuestionIds.map(String), submittedId])];
-      setSubmittedQuestionIds(nextSubmittedIds);
-      delete draftsRef.current[submittedId];
-
-      // The submit-answer API already returns the evaluation in its response.
-      // Reuse that response directly instead of making a second evaluation request.
-      const evaluationPayload = submitPayload;
-
       setSubmitStage("finalizing");
-      // Reuse the questions already loaded for this interview. The successful
-      // submission updates only the local attempted flag and daily counter;
-      // do not refetch either endpoint after every answer.
-      const latestQuestions = questions.map((question) =>
-        String(question.question_id) === submittedId
-          ? { ...question, attempted_status: true }
-          : question
-      );
-      const latestDailyLimit = dailyLimit ? {
-        ...dailyLimit,
-        submittedToday: dailyLimit.submittedToday + 1,
-        remaining: Math.max(0, dailyLimit.remaining - 1),
-        limitReached: dailyLimit.remaining - 1 <= 0,
-      } : dailyLimit;
+      // The successful submission updates only the local daily counter;
+      // do not refetch the endpoint after every answer.
+      currentDailyLimit = currentDailyLimit ? {
+        ...currentDailyLimit,
+        submittedToday: currentDailyLimit.submittedToday + 1,
+        remaining: Math.max(0, currentDailyLimit.remaining - 1),
+        limitReached: currentDailyLimit.remaining - 1 <= 0,
+      } : currentDailyLimit;
 
-      setQuestions(latestQuestions);
-      setQuestionsLoaded(true);
-      setDailyLimit(latestDailyLimit);
-
-      navigate("/student/ai-practice/feedback", {
-        state: {
-          mode: "self-introduction-api",
-          title: "Self-Introduction Evaluation",
-          question: activeQuestion,
-          questionId: activeQuestion.question_id,
-          answer: cleanAnswer,
-          evaluationPayload,
-          submitPayload,
-          questionNumber,
-          totalQuestions,
-          questions: latestQuestions,
-          submittedQuestionIds: nextSubmittedIds,
-          dailyLimit: latestDailyLimit,
-        },
-      });
+      openFeedback(activeQuestion, cleanAnswer, submitPayload);
     } catch (error) {
+      if (isSubmissionOutcomeUnknown(error)) {
+        // Timed out: the backend may still have saved (and counted) the answer.
+        const pending = {
+          ...createPendingSubmission(activeQuestion.question_id, baselineCount),
+          answer: cleanAnswer,
+        };
+        const result = await checkPendingSubmission(pending, fetchLatestLimit);
+        if (result.value) currentDailyLimit = result.value;
+
+        if (result.status === "saved") {
+          openFeedback(activeQuestion, cleanAnswer, null, SUBMISSION_MESSAGES.savedWithoutEvaluation);
+          return;
+        }
+
+        pendingSubmissionRef.current = pending;
+        keepAnswering(SUBMISSION_MESSAGES.unconfirmed);
+        return;
+      }
+
       setSubmissionError(getApiErrorMessage(error, MESSAGES.submitFailed));
       setPhase("answer");
       setVoiceMessage(MESSAGES.submitFailed);
@@ -847,6 +939,7 @@ function SelfIntroductionPractice() {
     stopVoice,
     submittedQuestionIds,
     questions,
+    sortedQuestions,
     dailyLimit,
     navigate,
     questionNumber,

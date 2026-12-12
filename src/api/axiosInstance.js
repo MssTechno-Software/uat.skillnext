@@ -1,7 +1,7 @@
 import axios from "axios";
 import { getAccessToken } from "../services/authSession";
 import i18n from "../i18n";
-import { registerApiContent, translateApiContent, preloadApiContentTranslation } from "../services/apiContentTranslation";
+import { registerApiContent, translateApiContent, preloadApiContentTranslation, prepareFrenchSourceContent } from "../services/apiContentTranslation";
 
 const API = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL,
@@ -97,6 +97,8 @@ API.interceptors.response.use(
     } else {
       // Remember English source text for a later pre-activation French warm-up.
       registerApiContent(sourceData);
+      // French-authored fields are translated to English in the background.
+      prepareFrenchSourceContent(sourceData);
     }
 
     return response;

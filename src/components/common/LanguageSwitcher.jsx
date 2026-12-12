@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { changeAppLanguage } from "../../i18n";
-import { Languages, ChevronDown, Check } from "lucide-react";
+import { Languages, ChevronDown, Check, Globe } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 const languages = [
@@ -29,6 +29,7 @@ export default function LanguageSwitcher({
     languages[0];
 
   const isFloating = variant === "floating";
+  const isHeader = variant === "header";
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -72,7 +73,30 @@ export default function LanguageSwitcher({
   };
 
   return (
-    <div ref={wrapperRef} className="relative w-full">
+    <div ref={wrapperRef} className={isHeader ? "relative" : "relative w-full"}>
+      {isHeader ? (
+        <button
+          type="button"
+          disabled={isChangingLanguage}
+          onClick={() => setOpen((prev) => !prev)}
+          aria-label={t("Change language")}
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          className="flex h-11 items-center gap-1.5 rounded-xl border border-[#D5E4E2] bg-white px-3 text-[12px] font-bold text-[#06424B] shadow-sm transition-colors hover:bg-[#FFF4D6] focus:outline-none focus:ring-2 focus:ring-[#FFAB0B]/50"
+        >
+          <Globe size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">
+            {selected.code.toUpperCase()}
+          </span>
+          <ChevronDown
+            size={13}
+            className={[
+              "shrink-0 opacity-70 transition-transform",
+              open ? "rotate-180" : "",
+            ].join(" ")}
+          />
+        </button>
+      ) : (
       <div
         className={[
           "flex items-center gap-2 rounded-lg border px-2 py-1.5",
@@ -125,6 +149,7 @@ export default function LanguageSwitcher({
           />
         </button>
       </div>
+      )}
 
       {open && (
         <div

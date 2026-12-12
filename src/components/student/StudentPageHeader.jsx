@@ -7,6 +7,7 @@ import { translateValue } from "../../i18n";
 import { Bell, Search } from "lucide-react";
 import { getUserRole } from "../../services/authSession";
 import StudentProfileMenu from "./StudentProfileMenu";
+import LanguageSwitcher from "../common/LanguageSwitcher";
 
 function StudentPageHeader({ title, subtitle, actions }) {
   const { t } = useTranslation("ui");
@@ -102,6 +103,12 @@ function StudentPageHeader({ title, subtitle, actions }) {
           </button>
 
         </form>
+
+        {/* LANGUAGE (shared switcher, same logic as Settings) */}
+
+        <div className="hidden lg:block">
+          <LanguageSwitcher variant="header" />
+        </div>
 
         {/* NOTIFICATIONS */}
 

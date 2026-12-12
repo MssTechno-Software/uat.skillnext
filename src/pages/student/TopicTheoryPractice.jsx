@@ -28,6 +28,12 @@ import {
 } from "../../api/aiTheoryPractice.api";
 // Get the signed-in student ID required by the practice APIs.
 import { getUserId } from "../../services/authSession";
+import {
+  SUBMISSION_MESSAGES,
+  checkPendingSubmission,
+  createPendingSubmission,
+  isSubmissionOutcomeUnknown,
+} from "../../api/aiSubmissionStatus";
 // Convert API failures into readable messages for the student.
 import { getApiErrorMessage } from "../../utils/apiErrorHandler";
 // Read and save the practice session between route changes or page reloads.
@@ -320,6 +326,8 @@ function TopicTheoryPractice() {
   const speechBaselineRef = useRef("");
   const submissionLockRef = useRef(false);
   const autoSubmitRef = useRef(false);
+  // A timed-out submission whose outcome is not confirmed yet (see aiSubmissionStatus.js).
+  const pendingSubmissionRef = useRef(null);
 
   // Popup shown when the student presses Submit with an empty answer.
   const [showEmptyPopup, setShowEmptyPopup] = useState(false);
@@ -676,16 +684,64 @@ function TopicTheoryPractice() {
     await stopVoice();
     await wait(500);
 
-    try {
-      // Read the latest transcript after the microphone has stopped and the final speech event has settled.
-      const typedAnswer = String(answerRef.current || "").trim();
-      // The backend rejects empty answers, so a timed-out empty answer is sent as a placeholder.
-      const cleanAnswer = typedAnswer || (automatic ? NO_ANSWER_TEXT : "");
-      const submitPayload = await submitCourseTheoryAnswer(studentId, questionId, cleanAnswer);
-      setSubmitStage("evaluating");
-      await wait(450);
-      const evaluation = submitPayload?.evaluation;
-      if (!evaluation) throw new Error(MESSAGES.evaluationFailed);
+    // Read the latest transcript after the microphone has stopped and the final speech event has settled.
+    const typedAnswer = String(answerRef.current || "").trim();
+    // The backend rejects empty answers, so a timed-out empty answer is sent as a placeholder.
+    const cleanAnswer = typedAnswer || (automatic ? NO_ANSWER_TEXT : "");
+
+    let workingSession = session;
+
+    // Existing daily-limit endpoint: the only backend signal for whether a
+    // timed-out answer was saved (submitted_today grows when it is).
+    const fetchLatestUsage = async () => {
+      const value = (await getCourseTheoryDailyLimit(studentId)) || null;
+      return { count: value?.submitted_today ?? null, value };
+    };
+
+    // A payload for an answer the backend saved without returning its evaluation.
+    const savedPayload = (savedQuestionId, usage) => ({
+      question_id: savedQuestionId,
+      evaluation: null,
+      remaining_today: usage?.remaining ?? null,
+      daily_submissions: usage?.submitted_today ?? null,
+    });
+
+    // Record a submitted answer in the saved session.
+    const recordSubmission = (question, answerText, submitPayload, evaluation) => {
+      const targetId = normalizeQuestionId(question);
+      const stepper = Array.isArray(submitPayload.question_stepper)
+        ? submitPayload.question_stepper
+        : workingSession.questionStepper || [];
+      const currentResponses = Array.isArray(workingSession.responses) ? workingSession.responses : [];
+      const currentQuestions = Array.isArray(workingSession.questions) ? workingSession.questions : [];
+      workingSession = persistSession({
+        ...workingSession,
+        responses: [
+          ...currentResponses.filter((item) => String(item.questionId) !== String(targetId)),
+          {
+            questionId: targetId,
+            question: question?.question_text || question?.text || "",
+            answer: answerText,
+            evaluation,
+            skipped: false,
+          },
+        ],
+        lastSubmittedQuestionId: targetId,
+        questionStepper: stepper,
+        remainingToday: submitPayload.remaining_today ?? null,
+        dailySubmissions: submitPayload.daily_submissions ?? null,
+        questions: currentQuestions.map((item) => (
+          String(normalizeQuestionId(item)) === String(targetId)
+            ? { ...item, attempted_status: true }
+            : item
+        )),
+      });
+      return stepper;
+    };
+
+    // Shared success path: update usage and the session, then open the feedback page.
+    const openFeedback = async (question, answerText, submitPayload, { evaluationUnavailable = false } = {}) => {
+      const evaluation = submitPayload?.evaluation ?? null;
 
       // Use daily-limit values from the submission response and refresh only when they are missing.
       const remainingToday = submitPayload.remaining_today;
@@ -705,30 +761,7 @@ function TopicTheoryPractice() {
         await refreshDailyUsage();
       }
 
-      const stepper = Array.isArray(submitPayload.question_stepper) ? submitPayload.question_stepper : [];
-      const nextResponses = [
-        ...responses.filter((item) => String(item.questionId) !== String(questionId)),
-        {
-          questionId,
-          question: questionText,
-          answer: cleanAnswer,
-          evaluation,
-          skipped: false,
-        },
-      ];
-      const nextSession = persistSession({
-        ...session,
-        responses: nextResponses,
-        lastSubmittedQuestionId: questionId,
-        questionStepper: stepper,
-        remainingToday: submitPayload.remaining_today ?? null,
-        dailySubmissions: submitPayload.daily_submissions ?? null,
-        questions: questions.map((question) => (
-          String(normalizeQuestionId(question)) === String(questionId)
-            ? { ...question, attempted_status: true }
-            : question
-        )),
-      });
+      const stepper = recordSubmission(question, answerText, submitPayload, evaluation);
 
       setSubmitStage("finalizing");
       await wait(450);
@@ -736,22 +769,96 @@ function TopicTheoryPractice() {
       navigate(FEEDBACK_PATH, {
         state: {
           mode: "course-theory-api",
+          // Owner of this state; other students never see it (see TopicTheoryFeedback).
+          studentId: String(studentId),
           title,
-          courseId: session.courseId,
-          courseName: session.courseName,
-          difficulty: session.difficulty,
-          question: currentQuestion,
-          answer: cleanAnswer,
+          courseId: workingSession.courseId,
+          courseName: workingSession.courseName,
+          difficulty: workingSession.difficulty,
+          question,
+          answer: answerText,
           submitPayload,
           evaluation,
+          evaluationUnavailable,
           questionStepper: stepper,
           remainingToday: submitPayload.remaining_today,
           dailySubmissions: submitPayload.daily_submissions,
-          session: nextSession,
+          session: workingSession,
           automatic,
         },
       });
+    };
+
+    const keepAnswering = (message) => {
+      setError(tr(message));
+      setVoiceMessage(message);
+      setPhase("answer");
+    };
+
+    let baselineCount = null;
+
+    try {
+      // An earlier submission timed out without a confirmed outcome:
+      // verify it before anything is submitted again (never auto-retried).
+      const pending = pendingSubmissionRef.current;
+      if (pending) {
+        const result = await checkPendingSubmission(pending, fetchLatestUsage);
+        if (result.value) updateUsage(result.value);
+
+        if (result.status === "processing") {
+          keepAnswering(SUBMISSION_MESSAGES.processing);
+          return;
+        }
+
+        pendingSubmissionRef.current = null;
+
+        if (result.status === "saved") {
+          const savedQuestion = questions.find(
+            (question) => String(normalizeQuestionId(question)) === pending.questionId,
+          );
+          const payload = savedPayload(pending.questionId, result.value);
+          if (!savedQuestion || pending.questionId === String(questionId)) {
+            // This answer was already saved: show it instead of submitting it twice.
+            setSubmitStage("evaluating");
+            await openFeedback(savedQuestion || currentQuestion, pending.answer, payload, { evaluationUnavailable: true });
+            return;
+          }
+          // The earlier answer belonged to another question: record it, then continue.
+          recordSubmission(savedQuestion, pending.answer, payload, null);
+        }
+      }
+
+      baselineCount = dailyUsageRef.current?.submitted_today ?? null;
+
+      const submitPayload = await submitCourseTheoryAnswer(studentId, questionId, cleanAnswer);
+      setSubmitStage("evaluating");
+      await wait(450);
+      const evaluation = submitPayload?.evaluation;
+      if (!evaluation) throw new Error(MESSAGES.evaluationFailed);
+
+      await openFeedback(currentQuestion, cleanAnswer, submitPayload);
     } catch (apiError) {
+      if (isSubmissionOutcomeUnknown(apiError)) {
+        // Timed out: the backend may still have saved (and counted) the answer.
+        const pending = {
+          ...createPendingSubmission(questionId, baselineCount),
+          answer: cleanAnswer,
+        };
+        const result = await checkPendingSubmission(pending, fetchLatestUsage);
+        if (result.value) updateUsage(result.value);
+
+        if (result.status === "saved") {
+          setSubmitStage("evaluating");
+          await openFeedback(currentQuestion, cleanAnswer, savedPayload(questionId, result.value), { evaluationUnavailable: true });
+          return;
+        }
+
+        pendingSubmissionRef.current = pending;
+        console.error("Submit answer timed out; outcome not confirmed yet.");
+        keepAnswering(SUBMISSION_MESSAGES.unconfirmed);
+        return;
+      }
+
       // Log the real reason (status code / response body) so the failure can be diagnosed.
       console.error("Submit answer failed:", apiError?.response?.status, apiError?.response?.data ?? apiError);
       setError(getApiErrorMessage(apiError, tr(MESSAGES.submitFailed)));
