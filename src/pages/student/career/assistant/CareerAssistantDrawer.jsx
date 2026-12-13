@@ -264,8 +264,9 @@ function CareerAssistantDrawer() {
     stopSpeaking();
     setValidation("");
     clearConversation();
-    // Also request the shared career analysis again (one request for all tabs).
-    loadCareerAnalysis({ force: true });
+    // The chat starts over; the shared career analysis is reused while it is
+    // current and requested only when missing or out of date.
+    loadCareerAnalysis();
     inputRef.current?.focus({ preventScroll: true });
   };
 

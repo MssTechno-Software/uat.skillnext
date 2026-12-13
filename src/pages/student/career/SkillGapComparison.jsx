@@ -9,18 +9,20 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, ArrowUpRight, BookOpenCheck, BriefcaseBusiness, Compass, RefreshCw, TrendingUp } from "lucide-react";
+import { AlertCircle, ArrowUpRight, BadgeDollarSign, BookOpenCheck, BriefcaseBusiness, Compass, Gauge, RefreshCw, Target, TrendingUp } from "lucide-react";
 
 import StudentPageHeader from "../../../components/student/StudentPageHeader";
-import { Btn, Card, cx, PageShell } from "../../../components/student/ui";
+import { Btn, Card, cx, LinkButton, PageShell } from "../../../components/student/ui";
 import { cadAmount, formatCadRange, periodLabel } from "./canadaMarket";
-import { loadCareerAnalysis, useCareerInsights } from "./assistant/careerInsightsStore";
+import { loadCareerAnalysis, useCareerInsights, watchCareerAnalysis } from "./assistant/careerInsightsStore";
 import { bandScale, careerRoleList, exploreRoleList, hasCareerData, pct, scalePosition } from "./assistant/insightFormat";
 import { STEP_LABEL } from "./assistant/answerFormat";
 import { openCareerAssistant } from "./assistant/assistantPanelStore";
 import { setAssistantDraft } from "./assistant/careerAssistantStore";
 import { Pill } from "./assistant/Pill";
 import { useChatbotDisplay } from "./assistant/useChatbotDisplay";
+import { isStartingStudent } from "./startingJourneyPlan";
+import { DOCK_GUTTER } from "../../../components/student/floatingDock";
 
 const ROLE_STATUS_LABEL = { ready: "Ready", in_progress: "In progress", not_started: "Not started" };
 const ROLE_STATUS_TONE = { ready: "success", in_progress: "gold", not_started: "neutral" };
@@ -57,6 +59,73 @@ function ProgressBar({ value, label }) {
   );
 }
 
+/** Decorative education illustration: an open book, a graduation cap and a rising chart. */
+function InsightsIllustration() {
+  return (
+    <svg viewBox="0 0 220 160" className="h-auto w-full max-w-[220px]" aria-hidden="true" focusable="false">
+      <circle cx="110" cy="84" r="68" fill="#EEF3F4" />
+      <circle cx="176" cy="34" r="6" fill="#FFAB0B" opacity="0.5" />
+      <circle cx="40" cy="44" r="4" fill="#06424B" opacity="0.18" />
+      {/* rising bars */}
+      <rect x="146" y="78" width="12" height="30" rx="3" fill="#06424B" opacity="0.25" />
+      <rect x="162" y="64" width="12" height="44" rx="3" fill="#06424B" opacity="0.45" />
+      <rect x="178" y="48" width="12" height="60" rx="3" fill="#FFAB0B" />
+      {/* open book */}
+      <path d="M42 112c20-8 42-8 64 2v-48c-22-10-44-10-64-2z" fill="#FFFFFF" stroke="#06424B" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M170 112c-20-8-42-8-64 2v-48c22-10 44-10 64-2z" fill="#FFFFFF" stroke="#06424B" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M54 80c12-4 26-4 40 1M54 92c12-4 26-4 40 1" stroke="#9FB4B7" strokeWidth="2.5" strokeLinecap="round" />
+      <path d="M118 81c10-4 22-5 34-2M118 93c10-4 22-5 34-2" stroke="#9FB4B7" strokeWidth="2.5" strokeLinecap="round" />
+      {/* graduation cap */}
+      <path d="M106 22l38 15-38 15-38-15z" fill="#06424B" />
+      <path d="M86 44v12c12 8 28 8 40 0V44l-20 8z" fill="#0B5965" />
+      <path d="M144 37v18" stroke="#FFAB0B" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="144" cy="57" r="3.5" fill="#FFAB0B" />
+    </svg>
+  );
+}
+
+const UNLOCKS = [
+  { icon: Target, title: "Skill gap analysis", text: "See which skills you still need for each target role." },
+  { icon: Gauge, title: "Career readiness", text: "Track how ready you are for each role as you learn." },
+  { icon: BadgeDollarSign, title: "Salary comparisons", text: "Compare official Canadian pay ranges across roles." },
+];
+
+/** Shown instead of the comparison to a student with no enrolled courses. */
+function InsightsWelcome() {
+  const { t } = useTranslation("ui");
+  return (
+    <Card className="overflow-hidden" data-insights-welcome>
+      <div className="h-1 bg-[#FFAB0B]" aria-hidden="true" />
+      <div className="flex flex-col items-center px-6 py-10 text-center sm:px-10 sm:py-12">
+        <InsightsIllustration />
+        <h2 className="mt-6 text-xl font-extrabold tracking-tight text-[#06424B] sm:text-[24px]">{t("Your Career Insights Start Here!")}</h2>
+        <p className="mt-2 max-w-xl text-[14px] leading-6 text-[#5A6B6E]">
+          {t("Enroll in your first course to unlock personalized skill gap analysis, career readiness insights and salary comparisons.")}
+        </p>
+
+        <div className="mt-8 w-full max-w-3xl">
+          <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#718589]">{t("Available after you enroll")}</p>
+          <ul className="mt-3 grid gap-3 text-left sm:grid-cols-3">
+            {UNLOCKS.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="rounded-xl border border-[#E3ECED] bg-[#F9FBFB] p-4">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#06424B] text-white">
+                  <Icon size={17} aria-hidden="true" />
+                </span>
+                <p className="mt-3 text-[14px] font-bold text-[#1F2933]">{t(title)}</p>
+                <p className="mt-1 text-xs leading-5 text-[#5A6B6E]">{t(text)}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <LinkButton to="/student/topics" variant="gold" icon={BookOpenCheck} className="mt-8 !text-[14px] !font-bold">
+          {t("Browse Courses")}
+        </LinkButton>
+      </div>
+    </Card>
+  );
+}
+
 /** "Next" roadmap steps as skill cards (or the API's skillSuggestions when it returns them). */
 function nextSkillCards(data, roles) {
   const suggestions = Array.isArray(data.skillSuggestions) ? data.skillSuggestions.filter((item) => item?.skill) : [];
@@ -89,9 +158,8 @@ function SkillGapComparison() {
   const { analysis: entry } = useCareerInsights();
   const [tier, setTier] = useState(null);
 
-  useEffect(() => {
-    loadCareerAnalysis();
-  }, []);
+  // Loads the analysis and keeps it current while the page is open.
+  useEffect(() => watchCareerAnalysis(), []);
 
   // The reply in the selected language (the stored reply stays as received).
   const display = useChatbotDisplay(entry.data);
@@ -128,11 +196,26 @@ function SkillGapComparison() {
   };
 
   const header = (
-    <StudentPageHeader
-      title={t("Skill Gap & Salary Comparison")}
-      subtitle={t("Compare target roles side by side by skills left and official pay ranges.")}
-      actions={entry.status === "ready" ? <Btn size="sm" variant="outline" icon={RefreshCw} onClick={refresh} className="!text-[13px] !font-bold">{t("Refresh")}</Btn> : null}
-    />
+    <>
+      <StudentPageHeader
+        title={t("Skill Gap & Salary Comparison")}
+        subtitle={t("Compare target roles side by side by skills left and official pay ranges.")}
+        actions={entry.status === "ready" ? (
+          <Btn
+            size="sm"
+            variant="outline"
+            icon={RefreshCw}
+            onClick={refresh}
+            aria-busy={entry.refreshing || undefined}
+            className={cx("!text-[13px] !font-bold", entry.refreshing && "[&>svg]:animate-spin motion-reduce:[&>svg]:animate-none")}
+          >
+            {t("Refresh")}
+          </Btn>
+        ) : null}
+      />
+      {/* Updated data is being fetched while the current comparison stays on screen. */}
+      {entry.refreshing && <p className="sr-only" role="status">{t("Updating your career comparison…")}</p>}
+    </>
   );
 
   let content;
@@ -152,6 +235,11 @@ function SkillGapComparison() {
         <div className="h-80 animate-pulse rounded-2xl bg-white motion-reduce:animate-none" />
       </div>
     );
+  } else if (isStartingStudent(display)) {
+    // The reply shows no enrolments (count 0 / empty list) and no progress:
+    // a welcome instead of the comparison. Career discovery lives on the
+    // Career Roadmap, so nothing of it is repeated here.
+    content = <InsightsWelcome />;
   } else if (!hasCareerData(data)) {
     content = (
       <Card className="flex flex-col items-center px-6 py-12 text-center" data-empty-state>
@@ -438,8 +526,11 @@ function SkillGapComparison() {
 
   return (
     <PageShell max="max-w-[1200px]">
-      {header}
-      {content}
+      {/* Room on the right for the floating assistant / Quick Actions dock (as on the Career Roadmap). */}
+      <div className={DOCK_GUTTER}>
+        {header}
+        {content}
+      </div>
     </PageShell>
   );
 }

@@ -125,6 +125,29 @@ function isAttempted(question) {
     .includes(String(value ?? "").trim().toLowerCase());
 }
 
+// attempted_status means "answered at least once, on any day"; it is NOT a
+// daily flag. Daily availability comes only from the daily-limit endpoint, so
+// a previously answered question may be practised again while attempts remain.
+// This picks the next question for the current practice run:
+//  - questions in `excludedIds` (submitted or skipped in this run) are left out;
+//  - never-answered questions come first, then previously answered ones;
+//  - the search starts after `fromId` (wrapping around), in display order.
+function pickNextQuestion(questions, { fromId = null, excludedIds = new Set() } = {}) {
+  const list = Array.isArray(questions) ? questions : [];
+  const fromIndex = fromId == null
+    ? -1
+    : list.findIndex((question) => String(question.question_id) === String(fromId));
+  const ordered = fromIndex >= 0
+    ? [...list.slice(fromIndex + 1), ...list.slice(0, fromIndex + 1)]
+    : list;
+  const candidates = ordered.filter((question) => {
+    const id = String(question.question_id);
+    return id !== String(fromId) && !excludedIds.has(id);
+  });
+
+  return candidates.find((question) => !isAttempted(question)) || candidates[0] || null;
+}
+
 // If the backend adds a count field later, the UI shows it without guessing.
 function getQuestionAttemptCount(question) {
   const rawCount = question?.attempt_count
@@ -434,6 +457,10 @@ function SelfIntroductionPractice() {
   const autoSubmitTriggeredRef = useRef(false);
   // A timed-out submission whose outcome is not confirmed yet (see aiSubmissionStatus.js).
   const pendingSubmissionRef = useRef(null);
+  // Questions fetched by "Refresh practice", used once by the next interview start
+  // so GET /questions is not called twice for the same refresh.
+  const refreshedQuestionsRef = useRef(null);
+  const refreshInFlightRef = useRef(false);
 
   const {
     transcript: speechTranscript,
@@ -502,33 +529,28 @@ function SelfIntroductionPractice() {
     [skippedQuestionIds],
   );
 
+  // Display only (stepper tick / "Submitted" label): answered on any day or in this run.
+  // It never decides availability; see pickNextQuestion.
   const isDone = useCallback(
     (question) => isAttempted(question) || locallySubmitted.has(String(question.question_id)),
     [locallySubmitted],
   );
 
+  // Questions not yet submitted or skipped in the current practice run. Earlier
+  // days' answers (attempted_status) do not remove a question from practice.
   const unansweredQuestions = useMemo(
-    () => sortedQuestions.filter(
-      (question) => !isDone(question) && !locallySkipped.has(String(question.question_id)),
-    ),
-    [sortedQuestions, isDone, locallySkipped],
+    () => sortedQuestions.filter((question) => {
+      const id = String(question.question_id);
+      return !locallySubmitted.has(id) && !locallySkipped.has(id);
+    }),
+    [sortedQuestions, locallySubmitted, locallySkipped],
   );
 
-  // Next pending (not submitted, not skipped) question after the current one, wrapping around.
-  const findNextPending = useCallback((currentId, skippedSet) => {
-    const list = sortedQuestions;
-    if (list.length === 0) return null;
-    const start = list.findIndex((q) => String(q.question_id) === String(currentId));
-
-    for (let step = 1; step <= list.length; step += 1) {
-      const candidate = list[(start + step + list.length) % list.length];
-      const id = String(candidate.question_id);
-      if (id !== String(currentId) && !isDone(candidate) && !skippedSet.has(id)) {
-        return candidate;
-      }
-    }
-    return null;
-  }, [sortedQuestions, isDone]);
+  // Next question of this run after the current one (wrapping around).
+  const findNextPending = useCallback((currentId, skippedSet) => pickNextQuestion(
+    sortedQuestions,
+    { fromId: currentId, excludedIds: new Set([...locallySubmitted, ...skippedSet]) },
+  ), [sortedQuestions, locallySubmitted]);
 
   const nextPendingQuestion = useMemo(
     () => (activeQuestionId == null ? null : findNextPending(activeQuestionId, locallySkipped)),
@@ -536,13 +558,13 @@ function SelfIntroductionPractice() {
   );
 
   const totalQuestions = apiTotalQuestions || sortedQuestions.length;
-  const submittedCount = Math.max(
-    sortedQuestions.filter(isAttempted).length,
-    locallySubmitted.size,
-    Number(dailyLimit?.submittedToday || 0),
-  );
-  const progressPercent = totalQuestions > 0
-    ? Math.min(100, Math.round((submittedCount / totalQuestions) * 100))
+  // Today's submissions come from the daily-limit endpoint (kept in step locally
+  // after each successful submission). attempted_status covers all days, so it
+  // is never counted here.
+  const submittedCount = dailyLimit ? dailyLimit.submittedToday : locallySubmitted.size;
+  const dailyLimitTotal = dailyLimit?.dailyLimit ?? 0;
+  const progressPercent = dailyLimitTotal > 0
+    ? Math.min(100, Math.round((submittedCount / dailyLimitTotal) * 100))
     : 0;
   const remainingToday = dailyLimit?.remaining ?? 0;
   const dailyLimitReached = Boolean(dailyLimit?.limitReached) || remainingToday <= 0;
@@ -886,6 +908,16 @@ function SelfIntroductionPractice() {
         }
       }
 
+      // Never send a submission once today's limit is used up (questions answered
+      // on earlier days are practisable again, so this is the only daily guard).
+      // The backend still enforces the limit; this avoids a request it would reject.
+      if (currentDailyLimit && (currentDailyLimit.limitReached || currentDailyLimit.remaining <= 0)) {
+        setDailyLimit(currentDailyLimit);
+        setActiveQuestionId(null);
+        setPhase("limit");
+        return;
+      }
+
       baselineCount = currentDailyLimit?.submittedToday ?? null;
 
       const submitPayload = await submitSelfIntroductionAnswer(
@@ -1017,17 +1049,28 @@ function SelfIntroductionPractice() {
         && navigationIntent.questions.length
         ? navigationIntent.questions
         : null;
+      // Questions just fetched by "Refresh practice" (used once).
+      const refreshed = refreshedQuestionsRef.current;
+      refreshedQuestionsRef.current = null;
 
       // Next Question navigation carries the already-loaded list. Reuse it
       // instead of calling GET /questions again. Fetch only as a safe fallback
       // when the page was refreshed and router state is unavailable.
-      const freshQuestions = cachedQuestions || await loadQuestions();
+      let freshQuestions;
       if (cachedQuestions) {
+        freshQuestions = cachedQuestions;
         setQuestions(cachedQuestions);
         setQuestionsLoaded(true);
         setApiTotalQuestions(
           Number(navigationIntent?.totalQuestions) || cachedQuestions.length,
         );
+      } else if (refreshed) {
+        freshQuestions = refreshed.questions;
+        setQuestions(refreshed.questions);
+        setQuestionsLoaded(true);
+        setApiTotalQuestions(refreshed.total);
+      } else {
+        freshQuestions = await loadQuestions();
       }
 
       const priorSubmittedIds = Array.isArray(navigationIntent?.submittedQuestionIds)
@@ -1042,21 +1085,13 @@ function SelfIntroductionPractice() {
           (question) => String(question.question_id) === String(navigationIntent.retryQuestionId),
         ) || null;
       } else {
-        const submittedSet = new Set(priorSubmittedIds);
-        const isPending = (question) => !isAttempted(question)
-          && !submittedSet.has(String(question.question_id));
-
+        // Only questions submitted in this run are excluded; questions answered
+        // on earlier days stay available (never-answered ones are offered first).
         // After a submission, continue with the question that follows the one just answered.
-        const fromIndex = navigationIntent?.fromQuestionId != null
-          ? freshQuestions.findIndex(
-            (question) => String(question.question_id) === String(navigationIntent.fromQuestionId),
-          )
-          : -1;
-        const ordered = fromIndex >= 0
-          ? [...freshQuestions.slice(fromIndex + 1), ...freshQuestions.slice(0, fromIndex + 1)]
-          : freshQuestions;
-
-        firstQuestion = ordered.find(isPending) || null;
+        firstQuestion = pickNextQuestion(freshQuestions, {
+          fromId: navigationIntent?.fromQuestionId ?? null,
+          excludedIds: new Set(priorSubmittedIds),
+        });
       }
 
       routeIntentRef.current = null;
@@ -1231,17 +1266,59 @@ function SelfIntroductionPractice() {
   };
 
   /* ------------------------------ Page actions ------------------------------ */
-  const restartPractice = () => {
+  // "Refresh practice": starts a new practice run with the latest backend data.
+  // Only this page's local run state is cleared (drafts, skipped and
+  // submitted-in-this-run ids); saved submissions in the backend are untouched.
+  // An unconfirmed earlier submission (pendingSubmissionRef) is kept on purpose,
+  // so it is still verified before anything is submitted again.
+  const restartPractice = async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+
     void stopVoice();
     draftsRef.current = {};
+    routeIntentRef.current = null;
+    refreshedQuestionsRef.current = null;
     setSkippedQuestionIds([]);
+    setSubmittedQuestionIds([]);
     setActiveQuestionId(null);
     resetAnswerState();
     setQuestions([]);
     setQuestionsLoaded(false);
     setApiTotalQuestions(0);
     setPhase("intro");
-    void loadDailyLimit();
+
+    if (!studentId) {
+      setLoadError(getApiErrorMessage(SESSION_EXPIRED_ERROR));
+      setLoading(false);
+      refreshInFlightRef.current = false;
+      return;
+    }
+
+    setLoading(true);
+    setLoadError("");
+    setQuestionLoadFailed(false);
+
+    try {
+      // Both reads in parallel: today's counters and the current questions.
+      const [limitPayload, questionPayload] = await Promise.all([
+        getSelfIntroductionDailyLimit(studentId),
+        getSelfIntroductionQuestions(studentId),
+      ]);
+      const normalizedQuestions = normalizeQuestions(questionPayload);
+      const total = extractTotalQuestionCount(questionPayload, normalizedQuestions);
+
+      setDailyLimit(normalizeDailyLimit(limitPayload));
+      setQuestions(normalizedQuestions);
+      setApiTotalQuestions(total);
+      setQuestionsLoaded(true);
+      refreshedQuestionsRef.current = { questions: normalizedQuestions, total };
+    } catch (error) {
+      setLoadError(getApiErrorMessage(error, MESSAGES.loadFailed));
+    } finally {
+      setLoading(false);
+      refreshInFlightRef.current = false;
+    }
   };
 
   const exitPractice = () => {
@@ -1478,10 +1555,10 @@ function SelfIntroductionPractice() {
               <div className="mt-5 rounded-2xl border border-[#E5ECEB] bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[10px] font-extrabold tracking-wide text-[#527477]">{tr("OVERALL QUESTION PROGRESS")}</p>
-                  <p className="text-xs font-bold tabular-nums text-[#06424B]">{questionsLoaded ? `${submittedCount} / ${totalQuestions}` : `${dailyLimit?.submittedToday ?? 0} / ${dailyLimit?.dailyLimit ?? 0}`}</p>
+                  <p className="text-xs font-bold tabular-nums text-[#06424B]">{`${submittedCount} / ${dailyLimitTotal}`}</p>
                 </div>
                 <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#E8EFEF]">
-                  <div className="h-full rounded-full bg-[#06424B] transition-[width] duration-500" style={{ width: `${questionsLoaded ? progressPercent : (dailyLimit?.dailyLimit ? Math.min(100, (dailyLimit.submittedToday / dailyLimit.dailyLimit) * 100) : 0)}%` }} />
+                  <div className="h-full rounded-full bg-[#06424B] transition-[width] duration-500" style={{ width: `${progressPercent}%` }} />
                 </div>
               </div>
 

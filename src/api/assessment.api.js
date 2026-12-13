@@ -1,4 +1,5 @@
 import API from "./axiosInstance";
+import { invalidateStudentData } from "../services/studentSessionCache";
 
 const requireId = (value, label) => {
   if (
@@ -56,6 +57,10 @@ export const submitAssessmentAttempt = async (
     { answers }
   );
 
+  // Scores, progress and (for a final assessment) course completion changed:
+  // career data is refreshed (only when the backend accepted the submission).
+  if (response.data?.success !== false) invalidateStudentData();
+
   return response.data;
 };
 
@@ -77,6 +82,9 @@ export const restartModule = async (moduleId) => {
   const response = await API.post(
     `/api/modules/${id}/restart`
   );
+
+  // Module progress was reset: career data is refreshed (only when the backend accepted it).
+  if (response.data?.success !== false) invalidateStudentData();
 
   return response.data;
 };

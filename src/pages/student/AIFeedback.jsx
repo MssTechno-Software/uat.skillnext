@@ -128,12 +128,6 @@ function normalizeSelfIntroductionEvaluation(payload) {
   };
 }
 
-function isAttemptedQuestion(question) {
-  const value = question?.attempted_status;
-  return value === true || value === 1 || ["true", "1", "yes", "submitted", "attempted"]
-    .includes(String(value ?? "").trim().toLowerCase());
-}
-
 function FeedbackCard({ icon: Icon, eyebrow, title, tone = "teal", children }) {
   const tones = {
     teal: {
@@ -205,9 +199,12 @@ function SelfIntroductionFeedback({ state }) {
   const dailyRemaining = Number(state?.dailyLimit?.remaining ?? 0);
   const submittedSet = new Set(submittedQuestionIds);
 
+  // A next question exists when one was not yet submitted in this practice run.
+  // attempted_status covers earlier days too, so it does not block practice;
+  // today's allowance (dailyRemaining) is the limit.
   const hasNextQuestion = questions.some((item) => {
     const id = String(item.question_id);
-    return id !== String(questionId) && !isAttemptedQuestion(item) && !submittedSet.has(id);
+    return id !== String(questionId) && !submittedSet.has(id);
   });
   const canContinue = hasNextQuestion && dailyRemaining > 0;
 

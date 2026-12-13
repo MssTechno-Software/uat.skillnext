@@ -1,4 +1,5 @@
 import { removeInterviewStorage } from "../data/interviewStorageKeys";
+import { endStudentSession } from "./studentSessionCache";
 
 const SESSION_KEYS = Object.freeze({
   accessToken: "skillnext.accessToken",
@@ -109,4 +110,9 @@ export const clearAuthSession = () => {
   } catch {
     // Storage unavailable
   }
+
+  // Student-scoped caches (career roadmap, profile, assistant…): removed from
+  // storage and reset in memory, so the next account never sees this one's data.
+  // Runs on logout, on session expiry and before every new login.
+  endStudentSession();
 };

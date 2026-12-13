@@ -206,6 +206,7 @@ function SearchResults() {
         <StudentPageHeader
           title="Search Results"
           subtitle="Discover courses and categories across Skill Next."
+          showSearch={false}
         />
 
         {/* SEARCH HERO */}

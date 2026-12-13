@@ -1,5 +1,5 @@
 import API from "./axiosInstance";
-import { translateDisplayTexts } from "../services/apiContentTranslation";
+import { getTranslationSession, translateDisplayTexts } from "../services/apiContentTranslation";
 import { chatbotDisplayTexts } from "../services/chatbotDisplayText";
 
 // Maximum message length accepted by POST /api/chatbot/ask (ChatRequest.message).
@@ -15,7 +15,8 @@ const CHATBOT_TIMEOUT_MS = 60000;
  *           ({ answer, intents, generatedBy, careerRoadmaps?, suggestedRoles?, ... }).
  * Authentication is attached by the shared axios instance.
  */
-export const askChatbot = async ({ message, fullAnalysis = false }) => {
+export const askChatbot = async ({ message, fullAnalysis = false }, { signal } = {}) => {
+  const translationSession = getTranslationSession();
   const response = await API.post(
     "/api/chatbot/ask",
     {
@@ -25,6 +26,7 @@ export const askChatbot = async ({ message, fullAnalysis = false }) => {
     {
       requiresAuth: true,
       timeout: CHATBOT_TIMEOUT_MS,
+      signal,
     }
   );
 
@@ -36,13 +38,27 @@ export const askChatbot = async ({ message, fullAnalysis = false }) => {
     throw error;
   }
 
-  // Prepare the reply's user-facing text in the selected language before it is
-  // shown (the reply itself is returned unchanged; the UI renders it with tx()).
-  // A translation failure keeps the original text and never fails the answer.
-  await translateDisplayTexts(chatbotDisplayTexts(body.data));
+  // Cancelled while the reply was arriving: nobody will show it.
+  if (signal?.aborted) {
+    throw Object.assign(new Error("canceled"), { name: "CanceledError", code: "ERR_CANCELED" });
+  }
+
+  await translateReply(body.data, translationSession);
 
   return body.data;
 };
+
+/**
+ * Prepares the reply's user-facing text in the selected language before it is
+ * shown (the reply itself is returned unchanged; the UI renders it with tx()).
+ * A translation failure keeps the original text and never fails the answer.
+ * Skipped when the session ended while the request ran (the reply belongs to
+ * the previous student and must not enter the translation cache).
+ */
+async function translateReply(data, translationSession) {
+  if (getTranslationSession() !== translationSession) return;
+  await translateDisplayTexts(chatbotDisplayTexts(data));
+}
 
 // Length limits of POST /api/chatbot/career-path (FieldCareerRequest.message).
 export const CAREER_PATH_MIN_LENGTH = 2;
@@ -56,6 +72,7 @@ export const CAREER_PATH_MAX_LENGTH = 200;
  * Authentication is attached by the shared axios instance.
  */
 export const getCareerPath = async (career, { signal } = {}) => {
+  const translationSession = getTranslationSession();
   const response = await API.post(
     "/api/chatbot/career-path",
     { message: String(career || "").trim().slice(0, CAREER_PATH_MAX_LENGTH) },
@@ -74,7 +91,7 @@ export const getCareerPath = async (career, { signal } = {}) => {
     throw error;
   }
 
-  await translateDisplayTexts(chatbotDisplayTexts(body.data));
+  await translateReply(body.data, translationSession);
 
   return body.data;
 };

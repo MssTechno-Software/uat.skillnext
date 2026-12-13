@@ -45,6 +45,7 @@ import {
   setInsightCourse,
   setInsightTab,
   useCareerInsights,
+  watchCareerAnalysis,
 } from "./careerInsightsStore";
 import { closeCareerAssistant } from "./assistantPanelStore";
 import { actionFor, careerRoleList, courseArray, hasCareerData, pct, retakesDue, sameAssessment, roadmapStages, sameRole } from "./insightFormat";
@@ -597,9 +598,8 @@ export default function CareerInsightPanel({ id }) {
   const refresh = () => loadCareerAnalysis({ force: true });
 
   // One request when the assistant opens; tab changes only switch the view.
-  useEffect(() => {
-    loadCareerAnalysis();
-  }, []);
+  // Kept current while open (watchCareerAnalysis).
+  useEffect(() => watchCareerAnalysis(), []);
 
   let body;
   if (entry.status === "error") {

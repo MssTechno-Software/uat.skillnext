@@ -7,6 +7,7 @@ import {
   hydrateDynamicTranslationStore,
 } from "../i18n/dynamicTranslationStore";
 import { getAccessToken } from "./authSession";
+import { onStudentSessionEnd } from "./studentSessionCache";
 
 const env = import.meta.env || {};
 const API_BASE_URL = String(env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
@@ -453,6 +454,13 @@ function shouldTranslateField(key, value, insideCodeBlock, context = {}) {
 
 const translationCache = new Map();
 const registeredApiTexts = new Map();
+
+// Bumped whenever the caches are cleared (logout, session expiry, new login).
+// A translation started before that is still returned to its caller but never
+// written to the memory or IndexedDB cache, so text from the previous
+// student's API replies cannot reappear in the next session's cache.
+let cacheSession = 0;
+export const getTranslationSession = () => cacheSession;
 
 // Requests for identical text share one promise, even when separate API
 // responses are preloaded at the same time.
@@ -907,6 +915,7 @@ async function translatePendingChunks(pendingChunks, mimeType) {
   let nextBatchIndex = 0;
 
   const processBatch = async (batch) => {
+    const session = cacheSession;
     try {
       const translatedTexts = await requestTranslations(
         batch.map((entry) => entry.item.text),
@@ -917,8 +926,9 @@ async function translatePendingChunks(pendingChunks, mimeType) {
         const translatedText =
           translatedTexts[index] || entry.item.text;
 
-        // Cache unchanged results too, so technical terms are not requested again.
-        cacheSet(entry.cacheKey, translatedText);
+        // Cache unchanged results too, so technical terms are not requested
+        // again (not when the session ended meanwhile).
+        if (session === cacheSession) cacheSet(entry.cacheKey, translatedText);
 
         failedTranslationChunks.delete(entry.cacheKey);
         entry.resolve(translatedText);
@@ -1070,6 +1080,7 @@ function splitLargeHtmlIntoTextNodes(html) {
 }
 
 async function translateUniqueTexts(candidates, { strict = false } = {}) {
+  const session = cacheSession;
   // Restore translations from IndexedDB before checking the network-backed cache.
   await hydrateDynamicTranslationStore();
 
@@ -1265,12 +1276,13 @@ async function translateUniqueTexts(candidates, { strict = false } = {}) {
 
     translatedByText.set(key, combined);
 
-    if (combined !== prepared.original) {
+    if (combined !== prepared.original && session === cacheSession) {
       cacheSet(key, combined);
     }
   }
 
-  for (const candidate of candidates) {
+  // Session ended meanwhile: the result is returned but not remembered.
+  for (const candidate of session === cacheSession ? candidates : []) {
     const key =
       `${TARGET_LANGUAGE}|${candidate.mimeType}|${candidate.text}`;
 
@@ -1506,6 +1518,7 @@ export function preloadApiContentTranslation(
 }
 
 export async function clearApiContentTranslationCache() {
+  cacheSession += 1;
   translationCache.clear();
   registeredApiTexts.clear();
   inFlightChunkTranslations.clear();
@@ -1513,6 +1526,14 @@ export async function clearApiContentTranslationCache() {
 
   await clearDynamicTranslationStore();
 }
+
+// Translated API text can include the student's own chatbot answers, which are
+// also saved in IndexedDB. The sidebar logout and "Login again" already clear
+// it; this also covers a new login without a logout, so the next account never
+// inherits it. Runs in the background (memory is cleared at once).
+onStudentSessionEnd(() => {
+  void clearApiContentTranslationCache().catch(() => {});
+});
 
 if (typeof window !== "undefined") {
   window.addEventListener(
@@ -1584,6 +1605,7 @@ const displayCandidate = (text) => ({
 
 /** French → English for French-source texts that have no English yet. */
 async function translateFrenchSourceToEnglish(texts) {
+  const session = cacheSession;
   await hydrateDynamicTranslationStore();
 
   const pending = [...new Set(texts)].filter(
@@ -1605,6 +1627,7 @@ async function translateFrenchSourceToEnglish(texts) {
     }
 
     const english = await requestTranslations(batch, "text/plain", "fr", "en");
+    if (session !== cacheSession) return; // session ended: nothing is remembered
 
     english.forEach((englishText, index) => {
       if (typeof englishText === "string" && englishText.trim() && englishText !== batch[index]) {

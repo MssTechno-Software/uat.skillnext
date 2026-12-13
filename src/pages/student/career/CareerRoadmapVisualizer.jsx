@@ -1,6 +1,7 @@
 // Career Roadmap Visualizer — /student/career/roadmap
 // Data: the same careerRoadmaps section the assistant's Roadmaps tab uses
-// (POST /api/chatbot/ask through careerInsightsStore, loaded once and shared).
+// (POST /api/chatbot/ask through careerInsightsStore: cached per student for
+// the session, shown at once and refreshed in the background when out of date).
 // Wage bands are Canada Job Bank occupational wages as returned by the API;
 // nothing is estimated. ?role= keeps the selected role in the URL.
 //
@@ -20,7 +21,9 @@ import { Btn, Card, cx, PageShell } from "../../../components/student/ui";
 import { CAREER_PATH_MAX_LENGTH } from "../../../api/chatbot.api";
 import { STEP_LABEL, studentText } from "./assistant/answerFormat";
 import { cadAmount, formatCadRange, periodLabel } from "./canadaMarket";
-import { loadCareerAnalysis, useCareerInsights } from "./assistant/careerInsightsStore";
+import { loadCareerAnalysis, useCareerInsights, watchCareerAnalysis } from "./assistant/careerInsightsStore";
+import { getUserId } from "../../../services/authSession";
+import { readStudentCache, writeStudentCache } from "../../../services/studentSessionCache";
 import { careerValidation, clearExploredCareer, exploreCareer, normalizeCareer, useCareerPath } from "./assistant/careerPathStore";
 import { setAssistantDraft } from "./assistant/careerAssistantStore";
 import { openCareerAssistant } from "./assistant/assistantPanelStore";
@@ -28,6 +31,9 @@ import { AnswerText } from "./assistant/AssistantAnswer";
 import { useChatbotDisplay } from "./assistant/useChatbotDisplay";
 import { bandScale, careerRoleList, roadmapStages, sameRole, scalePosition } from "./assistant/insightFormat";
 import { Pill } from "./assistant/Pill";
+import StartingJourney from "./StartingJourney";
+import { isStartingStudent } from "./startingJourneyPlan";
+import { DOCK_GUTTER } from "../../../components/student/floatingDock";
 
 const STEP_STYLE = {
   completed: { icon: CheckCircle2, circle: "bg-[#06424B] text-white", pill: "solid" },
@@ -40,6 +46,16 @@ const pct = (value) => `${Math.round(value * 10) / 10}%`;
 
 // Room below the last card so the floating Quick actions / AI assistant buttons never cover it.
 const floatClearance = <div className="h-24 sm:h-20" aria-hidden="true" />;
+
+// Page frame for every state: tablet and desktop keep a right gutter so cards,
+// milestones and salary bands never sit under the floating action dock.
+function Shell({ children }) {
+  return (
+    <PageShell max="max-w-[1200px]">
+      <div className={DOCK_GUTTER}>{children}</div>
+    </PageShell>
+  );
+}
 
 function PanelTitle({ children, right }) {
   return (
@@ -464,6 +480,21 @@ function CareerDetails({ data, role }) {
   );
 }
 
+// The course roadmap role the student last chose, kept per student for the
+// session (services/studentSessionCache.js; removed on logout). The roadmap
+// itself and its progress always come from the API: only the choice is kept.
+const SELECTED_ROLE_CACHE = "careerSelectedRole";
+const SELECTED_ROLE_VERSION = 1;
+
+function readSelectedRole() {
+  const entry = readStudentCache(SELECTED_ROLE_CACHE, getUserId(), SELECTED_ROLE_VERSION);
+  return typeof entry?.data === "string" && entry.data ? entry.data : null;
+}
+
+function saveSelectedRole(role) {
+  if (typeof role === "string" && role) writeStudentCache(SELECTED_ROLE_CACHE, getUserId(), SELECTED_ROLE_VERSION, role);
+}
+
 /** An explored career's roles in the roadmap shape the page uses (careerRoadmaps, or suggestedRoles without roadmaps). */
 const exploredRoadmaps = (data) =>
   careerRoleList(data).map((item) => ({
@@ -490,10 +521,11 @@ function CareerRoadmapVisualizer() {
   const exploring = Boolean(careerParam) && !careerValidation(careerParam);
   const path = useCareerPath();
   const pathDisplay = useChatbotDisplay(path.data);
+  // The course roadmap role this student last chose (per-student session cache).
+  const [savedRole, setSavedRole] = useState(() => readSelectedRole());
 
-  useEffect(() => {
-    loadCareerAnalysis();
-  }, []);
+  // Loads the analysis and keeps it current while the page is open.
+  useEffect(() => watchCareerAnalysis(), []);
 
   useEffect(() => {
     if (exploring) exploreCareer(careerParam);
@@ -512,12 +544,26 @@ function CareerRoadmapVisualizer() {
         errorStatus: path.errorStatus,
         display: pathCurrent ? pathDisplay : null,
         refresh: () => exploreCareer(careerParam, { force: true }),
+        refreshing: pathCurrent && path.refreshing,
+        staleError: pathCurrent && path.status === "ready" ? path.error : "",
       }
-    : { status: entry.status, error: entry.error, errorStatus: entry.errorStatus, display: courseDisplay, refresh: () => loadCareerAnalysis({ force: true }) };
+    : {
+        status: entry.status,
+        error: entry.error,
+        errorStatus: entry.errorStatus,
+        display: courseDisplay,
+        refresh: () => loadCareerAnalysis({ force: true }),
+        // Background refresh with the saved roadmap still on screen.
+        refreshing: entry.refreshing,
+        // The last refresh failed; the saved roadmap stays visible.
+        staleError: entry.status === "ready" ? entry.error : "",
+      };
   const display = source.display;
 
   const roadmaps = exploring ? exploredRoadmaps(display) : display?.careerRoadmaps || [];
-  const found = roadmaps.findIndex((item) => item.role === params.get("role"));
+  // The role in the URL, otherwise the role this student last chose (course roadmaps only).
+  const wantedRole = params.get("role") || (exploring ? null : savedRole);
+  const found = roadmaps.findIndex((item) => item.role === wantedRole);
   const roadmap = roadmaps[found >= 0 ? found : 0];
   const exploreRoles = (display?.exploreRoles || []).filter((role) => typeof role === "string" && role);
   const refresh = source.refresh;
@@ -551,7 +597,11 @@ function CareerRoadmapVisualizer() {
     selectRole(role);
   };
 
-  const selectRole = (role) =>
+  const selectRole = (role) => {
+    if (!exploring) {
+      saveSelectedRole(role);
+      setSavedRole(role);
+    }
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
@@ -560,19 +610,42 @@ function CareerRoadmapVisualizer() {
       },
       { replace: true }
     );
+  };
   const explore = (career) => setParams({ career });
   const backToCourses = () => setParams({});
 
+  // New student (no enrolments, no progress): the welcome view, without a Refresh button.
+  const starting = !exploring && isStartingStudent(display);
+
   const header = (
-    <StudentPageHeader
-      title={t("Career Roadmap Visualizer")}
-      subtitle={t("Explore role paths, next skills and pay ranges for the careers your courses lead to.")}
-      actions={
-        source.status === "ready" ? (
-          <Btn size="sm" variant="outline" icon={RefreshCw} onClick={refresh} className="!text-[13px] !font-bold">{t("Refresh")}</Btn>
-        ) : null
-      }
-    />
+    <>
+      <StudentPageHeader
+        title={t("Career Roadmap Visualizer")}
+        subtitle={t("Explore role paths, next skills and pay ranges for the careers your courses lead to.")}
+        actions={
+          source.status === "ready" && !starting ? (
+            <Btn
+              size="sm"
+              variant="outline"
+              icon={RefreshCw}
+              onClick={refresh}
+              aria-busy={source.refreshing || undefined}
+              className={cx("!text-[13px] !font-bold", source.refreshing && "[&>svg]:animate-spin motion-reduce:[&>svg]:animate-none")}
+            >
+              {t("Refresh")}
+            </Btn>
+          ) : null
+        }
+      />
+      {/* Background refresh keeps the saved roadmap on screen; announced to screen readers only. */}
+      {source.refreshing && <p className="sr-only" role="status">{t("Updating your roadmaps…")}</p>}
+      {source.staleError && (
+        <p className="mb-3 flex items-start gap-2 text-[13px] leading-5 text-[#5A6B6E]" role="status">
+          <AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{t("Showing your last saved roadmap.")} {t(source.staleError)}</span>
+        </p>
+      )}
+    </>
   );
 
   // Search suggestions: only career names the backend returned for this student
@@ -598,7 +671,7 @@ function CareerRoadmapVisualizer() {
 
   if (source.status === "error") {
     return (
-      <PageShell max="max-w-[1200px]">
+      <Shell>
         {header}
         {explorer}
         <StateCard
@@ -608,13 +681,13 @@ function CareerRoadmapVisualizer() {
           text={t(source.error)}
           action={source.errorStatus !== 401 && <Btn size="sm" variant="outline" icon={RefreshCw} onClick={refresh} className="mt-4 !text-[13px] !font-bold">{t("Try again")}</Btn>}
         />
-      </PageShell>
+      </Shell>
     );
   }
 
   if (source.status !== "ready") {
     return (
-      <PageShell max="max-w-[1200px]">
+      <Shell>
         {header}
         {exploring && (
           <p className="mb-3 flex items-center gap-2 text-[13px] text-[#5A6B6E]" role="status">
@@ -628,7 +701,7 @@ function CareerRoadmapVisualizer() {
         <CareerSearch {...searchProps} className="mt-4" />
         <RoadmapDetailsSkeleton />
         {floatClearance}
-      </PageShell>
+      </Shell>
     );
   }
 
@@ -653,9 +726,25 @@ function CareerRoadmapVisualizer() {
     </Card>
   );
 
+  // A student the backend reports with no enrolments and no roadmap progress
+  // gets the starting-journey view instead of role cards at 0 %. Unknown or
+  // failed data never lands here (see startingJourneyPlan.js), and explored
+  // careers keep the normal roadmap view.
+  if (starting) {
+    return (
+      <Shell>
+        {header}
+        <StartingJourney data={display} onExplore={explore} />
+        <CareerSearch {...searchProps} className="mt-5" />
+        {moreRoles}
+        {floatClearance}
+      </Shell>
+    );
+  }
+
   if (!roadmap) {
     return (
-      <PageShell max="max-w-[1200px]">
+      <Shell>
         {header}
         {explorer}
         {exploring ? (
@@ -668,7 +757,7 @@ function CareerRoadmapVisualizer() {
         )}
         {moreRoles}
         {floatClearance}
-      </PageShell>
+      </Shell>
     );
   }
 
@@ -680,7 +769,7 @@ function CareerRoadmapVisualizer() {
   const sources = [...new Set(bands.map((band) => [band.source, band.dataYear].filter(Boolean).join(" · ")).filter(Boolean))];
 
   return (
-    <PageShell max="max-w-[1200px]">
+    <Shell>
       {header}
 
       {/* SELECTED ROLE */}
@@ -880,7 +969,7 @@ function CareerRoadmapVisualizer() {
 
       {moreRoles}
       {floatClearance}
-    </PageShell>
+    </Shell>
   );
 }
 

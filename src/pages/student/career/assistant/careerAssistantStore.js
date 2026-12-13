@@ -15,6 +15,7 @@ import { useSyncExternalStore } from "react";
 import { askChatbot, CHATBOT_MESSAGE_MAX_LENGTH } from "../../../../api/chatbot.api";
 import { canadaOnlyAnswer } from "../canadaMarket";
 import { getApiErrorMessage } from "../../../../utils/apiErrorHandler";
+import { onStudentSessionEnd } from "../../../../services/studentSessionCache";
 
 let state = {
   pending: false,
@@ -61,7 +62,18 @@ export function clearConversation() {
   setState({ messages: [] });
 }
 
+// Bumped when the student session ends; replies of an earlier session are dropped.
+let sessionGeneration = 0;
+
+// Logout, session expiry or a new login: the conversation belongs to the
+// previous student and is removed.
+onStudentSessionEnd(() => {
+  sessionGeneration += 1;
+  setState({ pending: false, draft: "", messages: [] });
+});
+
 async function request(question, replaceId = null) {
+  const requestGeneration = sessionGeneration;
   setState((current) => ({
     pending: true,
     messages: replaceId
@@ -72,11 +84,13 @@ async function request(question, replaceId = null) {
   try {
     // Only Canadian (CAD) wage data is kept; see canadaMarket.js.
     const data = canadaOnlyAnswer(await askChatbot({ message: question, fullAnalysis: false }));
+    if (requestGeneration !== sessionGeneration) return;
     setState((current) => ({
       pending: false,
       messages: [...current.messages, { id: newId(), role: "assistant", data }],
     }));
   } catch (error) {
+    if (requestGeneration !== sessionGeneration) return;
     const text = error?.isEmptyResponse
       ? error.message
       : getApiErrorMessage(error, "The assistant could not answer right now.");

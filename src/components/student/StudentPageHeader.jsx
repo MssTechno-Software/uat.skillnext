@@ -9,7 +9,9 @@ import { getUserRole } from "../../services/authSession";
 import StudentProfileMenu from "./StudentProfileMenu";
 import LanguageSwitcher from "../common/LanguageSwitcher";
 
-function StudentPageHeader({ title, subtitle, actions }) {
+// showSearch: the small global search; the Search Results page turns it off
+// because it has its own search field.
+function StudentPageHeader({ title, subtitle, actions, showSearch = true }) {
   const { t } = useTranslation("ui");
   const navigate = useNavigate();
 
@@ -63,8 +65,9 @@ function StudentPageHeader({ title, subtitle, actions }) {
 
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
 
-        {/* GLOBAL SEARCH */}
+        {/* GLOBAL SEARCH (one icon on the left; Enter submits) */}
 
+        {showSearch && (
         <form
           onSubmit={handleSearch}
           role="search"
@@ -80,7 +83,8 @@ function StudentPageHeader({ title, subtitle, actions }) {
 
           <Search
             size={17}
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6C8589]"
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6C8589]"
           />
 
           <input
@@ -90,19 +94,11 @@ function StudentPageHeader({ title, subtitle, actions }) {
             onChange={(e) => setSearchText(e.target.value)}
             placeholder={t("Search learning...")}
             autoComplete="off"
-            className="h-11 w-[240px] rounded-xl border border-[#D5E4E2] bg-white pl-10 pr-12 text-sm text-[#2F4A4E] shadow-sm outline-none placeholder:text-[#8AA0A3] focus:border-[#06424B] focus:ring-4 focus:ring-[#FFAB0B]/25"
+            className="h-11 w-[240px] rounded-xl border border-[#D5E4E2] bg-white pl-10 pr-4 text-sm text-[#2F4A4E] shadow-sm outline-none placeholder:text-[#8AA0A3] focus:border-[#06424B] focus:ring-4 focus:ring-[#FFAB0B]/25"
           />
 
-          <button
-            type="submit"
-            disabled={!searchText.trim()}
-            aria-label={t("Search")}
-            className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#06424B] transition hover:bg-[#EEF3F4] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Search size={16} />
-          </button>
-
         </form>
+        )}
 
         {/* LANGUAGE (shared switcher, same logic as Settings) */}
 

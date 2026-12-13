@@ -1,6 +1,7 @@
 import API from "./axiosInstance";
 import { translateDisplayTexts } from "../services/apiContentTranslation";
 import { jobDisplayTexts } from "../services/chatbotDisplayText";
+import { onStudentSessionEnd } from "../services/studentSessionCache";
 
 // Live job listings: GET /api/jobs/canada (the endpoint the Job Openings page
 // uses). The API also documents GET /api/jobs/international, with fewer filters
@@ -22,6 +23,10 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 // slow (especially on a cold start), so allow longer than the default 30 s.
 const JOBS_TIMEOUT_MS = 60000;
 const cache = new Map();
+// Results depend on the student's courses (basedOnCourses / recommendedTotal):
+// never reuse them for the next account. Kept in memory only, so a full
+// browser reload always requests the listings again (loading state meanwhile).
+onStudentSessionEnd(() => cache.clear());
 const WORK_MODES = ["onsite", "hybrid", "remote"];
 
 const REGION_PATHS = {

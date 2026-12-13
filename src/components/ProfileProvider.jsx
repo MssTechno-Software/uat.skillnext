@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { getProfile } from "../api/profile.api";
+import { invalidateStudentData, onStudentSessionEnd } from "../services/studentSessionCache";
 
 const ProfileContext = createContext(null);
 
@@ -30,6 +31,27 @@ const EMPTY_PROFILE = {
 // Shared cache prevents repeated profile GET requests.
 let profileCache = null;
 let profileRequest = null;
+let profileGeneration = 0;
+
+// Logout, session expiry or a new login: the cached profile belongs to the
+// previous account and must not be shown to the next one.
+onStudentSessionEnd(() => {
+  profileGeneration += 1;
+  profileCache = null;
+  profileRequest = null;
+});
+
+// Academic details that career recommendations can depend on. Saving a change
+// to any of them refreshes the career analysis (invalidateStudentData); name,
+// phone, location and email changes do not.
+const CAREER_PROFILE_FIELDS = ["educationLevel", "course", "studyYear", "department", "subject", "institution"];
+
+const careerDetailsChanged = (before, updates) =>
+  CAREER_PROFILE_FIELDS.some(
+    (key) =>
+      key in updates &&
+      String(updates[key] ?? "").trim() !== String(before?.[key] ?? "").trim()
+  );
 
 const toSnakeCase = (key) =>
   key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
@@ -122,15 +144,18 @@ export function ProfileProvider({ children }) {
       profileCache = null;
     }
 
-    profileRequest = getProfile()
+    const requestGeneration = profileGeneration;
+    const request = getProfile()
       .then(normalizeProfile)
       .then((data) => {
-        profileCache = data;
+        // A reply for a session that has ended is never cached for the next account.
+        if (requestGeneration === profileGeneration) profileCache = data;
         return data;
       })
       .finally(() => {
-        profileRequest = null;
+        if (profileRequest === request) profileRequest = null;
       });
+    profileRequest = request;
 
     try {
       const data = await profileRequest;
@@ -148,6 +173,13 @@ export function ProfileProvider({ children }) {
 
   // Update shared profile data after a successful PUT request.
   const updateProfileData = useCallback((updates) => {
+    if (updates && typeof updates === "object") {
+      const changed = careerDetailsChanged(profileCache, updates);
+      // Saved values are the comparison base for the next save (also kept below).
+      profileCache = { ...(profileCache || EMPTY_PROFILE), ...updates };
+      if (changed) invalidateStudentData();
+    }
+
     setProfile((current) => {
       const updated = {
         ...current,

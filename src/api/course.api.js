@@ -1,6 +1,7 @@
 
 import API from "./axiosInstance";
 import i18n from "../i18n";
+import { invalidateStudentData, onStudentSessionEnd } from "../services/studentSessionCache";
 
 // Cache localized responses separately so language switching cannot reuse stale data.
 const makeCacheKey = (courseId) => `${i18n.resolvedLanguage || i18n.language || "en"}::${String(courseId)}`;
@@ -88,6 +89,13 @@ export const clearCourseApiCache = () => {
   overviewCache.clear();
   overviewRequests.clear();
 };
+
+// The learning-path / overview / content replies are the signed-in student's
+// (…/learning-path/me): also clear them when the session ends without the
+// sidebar logout (session expiry → "Login again", or a new login), so the next
+// account never gets them. Clearing the pending requests also stops a late
+// reply from being cached (getCachedData only caches its own request).
+onStudentSessionEnd(clearCourseApiCache);
 
 // Validate required IDs
 const validateId = (value, label) => {
@@ -223,6 +231,9 @@ export const enrollInMyCourses = async (courseIds) => {
     invalidateCacheKeyForAllLanguages(contentCache, contentRequests, id);
   });
 
+  // Enrolments changed (only when the backend accepted it): career data is refreshed.
+  if (response.data?.success !== false) invalidateStudentData();
+
   return response.data;
 };
 
@@ -248,6 +259,9 @@ export const leaveCourse = async (
 
   invalidateCacheKeyForAllLanguages(contentCache, contentRequests, courseId);
 
+  // Course left: career data is refreshed (only when the backend accepted it).
+  if (response.data?.success !== false) invalidateStudentData();
+
   return response.data;
 };
 
@@ -262,6 +276,9 @@ export const completeModule = async (moduleId) => {
   );
 
   invalidateCourseLearningPath();
+
+  // A milestone may now be complete: career progress is refreshed (only when the backend accepted it).
+  if (response.data?.success !== false) invalidateStudentData();
 
   return response.data;
 };

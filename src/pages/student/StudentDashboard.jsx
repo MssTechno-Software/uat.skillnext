@@ -878,9 +878,8 @@ function StudentDashboard() {
                   <LinkButton
                     to={`/student/my-learning?course=${encodeURIComponent(continueCourse.courseId)}`}
                     variant="gold"
-                    size="sm"
                     icon={PlayCircle}
-                    className="min-w-0 max-w-[280px] max-sm:px-3 [&>svg]:shrink-0"
+                    className="min-w-0 max-w-[280px] max-sm:h-9 max-sm:px-3 [&>svg]:shrink-0"
                     title={`${translateValue("Continue:")} ${translateValue(continueCourse.fullName)}`}
                   >
                     <span className="truncate">
@@ -891,9 +890,8 @@ function StudentDashboard() {
                   <LinkButton
                     to="/student/topics"
                     variant="gold"
-                    size="sm"
                     icon={Compass}
-                    className="min-w-0 max-sm:px-3 [&>svg]:shrink-0"
+                    className="min-w-0 max-sm:h-9 max-sm:px-3 [&>svg]:shrink-0"
                   >
                     <span className="truncate">
                       {translateValue("Start learning")}

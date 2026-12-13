@@ -159,7 +159,9 @@ function QuickActions() {
       ref={rootRef}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
-      className="fixed bottom-16 right-10 z-50 h-0 w-0"
+      // Anchor at the centre of its slot in FloatingActionDock (which is fixed
+      // bottom-right); the ball and the shortcut panel are placed around it.
+      className="absolute left-1/2 top-1/2 z-50 h-0 w-0"
     >
       <div
         className={`absolute -right-[30px] -top-6 flex items-start rounded-[28px] p-2 ring-1 transition-all duration-300 ${
