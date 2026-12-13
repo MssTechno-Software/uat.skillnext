@@ -14,8 +14,8 @@
 //   used goes first). Nothing is written to browser storage: after a full
 //   browser reload the career is requested again and shown only when the
 //   backend replies (loading state meanwhile).
-// - After a student data change (invalidateStudentData) the career on screen
-//   stays visible, marked `refreshing`, until its new reply arrives.
+// - Every request (also after a student data change, invalidateStudentData)
+//   hides the career on screen: loading skeleton until its reply arrives.
 // - Only the latest selection is shown: a newer selection aborts the previous
 //   request and late replies are ignored (no race between quick selections).
 // - The selected career is also read by the AI Career Assistant drawer to
@@ -33,8 +33,7 @@ import {
   onStudentSessionEnd,
 } from "../../../../services/studentSessionCache";
 
-// refreshing: the career on screen is being requested again while it stays visible.
-const idle = Object.freeze({ career: "", status: "idle", data: null, error: "", errorStatus: null, refreshing: false });
+const idle = Object.freeze({ career: "", status: "idle", data: null, error: "", errorStatus: null });
 
 // A cached career is reused for this long, and this many are kept.
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -132,9 +131,7 @@ export async function exploreCareer(value, { force = false } = {}) {
 
   const current = new AbortController();
   controller = current;
-  // Requesting the career already on screen again keeps it visible.
-  const shown = cacheKey(state.career) === key && state.status === "ready" && state.data ? state : null;
-  setState(shown ? { ...shown, refreshing: true, error: "", errorStatus: null } : { ...idle, career, status: "loading" });
+  setState({ ...idle, career, status: "loading" });
 
   try {
     // Only Canadian (CAD) wage data is kept, shown per year; see canadaMarket.js.
@@ -145,16 +142,15 @@ export async function exploreCareer(value, { force = false } = {}) {
     if (request === latest) setState({ ...idle, career, status: "ready", data });
   } catch (failure) {
     if (request !== latest || current.signal.aborted) return;
-    const error = failure?.isEmptyResponse
-      ? failure.message
-      : getApiErrorMessage(failure, "Career information could not be loaded right now.");
-    const errorStatus = failure?.response?.status ?? null;
-    // A temporary failure while refreshing keeps the career on screen with the error.
-    if (shown && errorStatus !== 401 && errorStatus !== 403) {
-      setState({ ...shown, refreshing: false, error, errorStatus });
-    } else {
-      setState({ ...idle, career, status: "error", error, errorStatus });
-    }
+    setState({
+      ...idle,
+      career,
+      status: "error",
+      error: failure?.isEmptyResponse
+        ? failure.message
+        : getApiErrorMessage(failure, "Career information could not be loaded right now."),
+      errorStatus: failure?.response?.status ?? null,
+    });
   } finally {
     if (controller === current) controller = null;
   }
@@ -178,15 +174,15 @@ onStudentSessionEnd(() => {
 // The student's enrolments / progress changed (invalidateStudentData): an
 // explored career's roles can show progress and the student's courses, so
 // cached replies are dropped, and a reply on its way is not cached. A career
-// on screen (Career Roadmap ?career=) stays visible, marked `refreshing`, and
-// is requested again once no further change came for INVALIDATION_SETTLE_MS;
+// on screen (Career Roadmap ?career=) is hidden at once (loading skeleton) and
+// requested again once no further change came for INVALIDATION_SETTLE_MS;
 // others when next selected.
 onStudentDataInvalidated(() => {
   sessionGeneration += 1;
   controller?.abort();
   controller = null;
   cache.clear();
-  if (state.career && state.status === "ready") setState({ ...state, refreshing: true, error: "", errorStatus: null });
+  if (state.career && state.status === "ready") setState({ ...idle, career: state.career, status: "loading" });
 
   clearTimeout(refetchTimer);
   refetchTimer = setTimeout(() => {

@@ -195,27 +195,13 @@ function SkillGapComparison() {
     openCareerAssistant();
   };
 
+  // Data refreshes automatically after relevant changes (loading skeleton
+  // meanwhile), so the header has no Refresh button.
   const header = (
-    <>
-      <StudentPageHeader
-        title={t("Skill Gap & Salary Comparison")}
-        subtitle={t("Compare target roles side by side by skills left and official pay ranges.")}
-        actions={entry.status === "ready" ? (
-          <Btn
-            size="sm"
-            variant="outline"
-            icon={RefreshCw}
-            onClick={refresh}
-            aria-busy={entry.refreshing || undefined}
-            className={cx("!text-[13px] !font-bold", entry.refreshing && "[&>svg]:animate-spin motion-reduce:[&>svg]:animate-none")}
-          >
-            {t("Refresh")}
-          </Btn>
-        ) : null}
-      />
-      {/* Updated data is being fetched while the current comparison stays on screen. */}
-      {entry.refreshing && <p className="sr-only" role="status">{t("Updating your career comparison…")}</p>}
-    </>
+    <StudentPageHeader
+      title={t("Skill Gap & Salary Comparison")}
+      subtitle={t("Compare target roles side by side by skills left and official pay ranges.")}
+    />
   );
 
   let content;

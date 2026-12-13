@@ -544,8 +544,6 @@ function CareerRoadmapVisualizer() {
         errorStatus: path.errorStatus,
         display: pathCurrent ? pathDisplay : null,
         refresh: () => exploreCareer(careerParam, { force: true }),
-        refreshing: pathCurrent && path.refreshing,
-        staleError: pathCurrent && path.status === "ready" ? path.error : "",
       }
     : {
         status: entry.status,
@@ -553,10 +551,6 @@ function CareerRoadmapVisualizer() {
         errorStatus: entry.errorStatus,
         display: courseDisplay,
         refresh: () => loadCareerAnalysis({ force: true }),
-        // Background refresh with the saved roadmap still on screen.
-        refreshing: entry.refreshing,
-        // The last refresh failed; the saved roadmap stays visible.
-        staleError: entry.status === "ready" ? entry.error : "",
       };
   const display = source.display;
 
@@ -614,38 +608,16 @@ function CareerRoadmapVisualizer() {
   const explore = (career) => setParams({ career });
   const backToCourses = () => setParams({});
 
-  // New student (no enrolments, no progress): the welcome view, without a Refresh button.
+  // New student (no enrolments, no progress): the welcome view.
   const starting = !exploring && isStartingStudent(display);
 
+  // Data refreshes automatically after relevant changes (loading skeleton
+  // meanwhile), so the header has no Refresh button.
   const header = (
-    <>
-      <StudentPageHeader
-        title={t("Career Roadmap Visualizer")}
-        subtitle={t("Explore role paths, next skills and pay ranges for the careers your courses lead to.")}
-        actions={
-          source.status === "ready" && !starting ? (
-            <Btn
-              size="sm"
-              variant="outline"
-              icon={RefreshCw}
-              onClick={refresh}
-              aria-busy={source.refreshing || undefined}
-              className={cx("!text-[13px] !font-bold", source.refreshing && "[&>svg]:animate-spin motion-reduce:[&>svg]:animate-none")}
-            >
-              {t("Refresh")}
-            </Btn>
-          ) : null
-        }
-      />
-      {/* Background refresh keeps the saved roadmap on screen; announced to screen readers only. */}
-      {source.refreshing && <p className="sr-only" role="status">{t("Updating your roadmaps…")}</p>}
-      {source.staleError && (
-        <p className="mb-3 flex items-start gap-2 text-[13px] leading-5 text-[#5A6B6E]" role="status">
-          <AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <span>{t("Showing your last saved roadmap.")} {t(source.staleError)}</span>
-        </p>
-      )}
-    </>
+    <StudentPageHeader
+      title={t("Career Roadmap Visualizer")}
+      subtitle={t("Explore role paths, next skills and pay ranges for the careers your courses lead to.")}
+    />
   );
 
   // Search suggestions: only career names the backend returned for this student

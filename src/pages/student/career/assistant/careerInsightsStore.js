@@ -17,27 +17,24 @@
 //   authentication is ready) and only for that student.
 // - Cached in memory only, for the signed-in student (owner check), so it is
 //   reused during in-app navigation: within FRESH_FOR_MS of the backend reply
-//   no request is sent; an older copy stays visible while it is refreshed in
-//   the background.
+//   no request is sent.
+// - Every request hides the copy on screen: the views show their loading
+//   skeleton (the same as on the first load) until the reply arrives, then the
+//   new data, or the error state with "Try again" if it fails. An error is not
+//   kept forever: opening the page again retries.
 // - Event-based refresh: a successful change to the data the analysis is built
 //   from (invalidateStudentData – course enrolled / left, module completed /
 //   restarted, assessment submitted, academic profile details changed, also
-//   when made in another open tab) marks the copy out of date and cancels a
+//   when made in another open tab) drops the copy at once and cancels a
 //   request already running. A career view that is open (Career Roadmap, Skill
-//   Gap, the assistant's insights – see watchCareerAnalysis) requests it again
-//   after INVALIDATION_SETTLE_MS, so several changes made close together cause
-//   one request; otherwise the next view that opens does. Meanwhile the copy
-//   stays on screen marked `refreshing` (no full skeleton), and it is replaced
-//   only by the next successful backend reply.
+//   Gap, the assistant's insights – see watchCareerAnalysis) shows its loading
+//   skeleton immediately and requests it again after INVALIDATION_SETTLE_MS,
+//   so several changes made close together cause one request; otherwise the
+//   next view that opens does.
 // - A full browser reload starts with an empty memory: nothing saved is shown,
 //   the existing loading state appears, and data is shown only after a
-//   successful backend reply. A failed first request shows the error with
-//   "Try again" (never older data). Nothing of the analysis is written to
-//   browser storage.
-// - During in-app navigation a failed background refresh keeps the copy that
-//   is on screen, with the error reported next to it ("Showing your last saved
-//   roadmap."). An error with nothing to show is not kept forever: opening the
-//   page again retries.
+//   successful backend reply. Nothing of the analysis is written to browser
+//   storage.
 // - Simultaneous calls share one request. A request that is no longer wanted
 //   (logout, session expiry, another student, out of date) is cancelled, and a
 //   reply that still arrives is discarded (generation + owner check).
@@ -75,10 +72,9 @@ const LEGACY_CACHE_NAME = "careerAnalysis";
 // An analysis fetched less than this long ago is reused during in-app navigation.
 export const FRESH_FOR_MS = 10 * 60 * 1000;
 
-// status: idle | loading (nothing to show yet) | ready (data shown) | error (nothing to show)
-// refreshing: a background request is running while `data` stays visible.
-// error / errorStatus with status "ready": the last refresh failed; `data` is the last good copy.
-const idle = Object.freeze({ status: "idle", data: null, error: "", errorStatus: null, refreshing: false, savedAt: 0 });
+// status: idle | loading (skeleton, nothing shown) | ready (data shown) | error (nothing shown)
+const idle = Object.freeze({ status: "idle", data: null, error: "", errorStatus: null, savedAt: 0 });
+const loading = Object.freeze({ ...idle, status: "loading" });
 const initial = Object.freeze({ tab: "performance", course: "all", analysis: idle });
 
 let state = initial;
@@ -119,8 +115,6 @@ function currentStudent() {
   return getAccessToken() && id ? id : null;
 }
 
-const isAnalysis = (data) => Boolean(data) && typeof data === "object" && !Array.isArray(data);
-
 /** Cancels the running request; a reply that still arrives is dropped. */
 function stopRequest() {
   generation += 1;
@@ -142,41 +136,30 @@ onStudentSessionEnd(reset);
 
 // Data the analysis is built from changed (see the header). The copy is out of
 // date, and so is a reply already on its way (it may predate the change): that
-// request is cancelled. A copy on screen stays visible, marked `refreshing`
-// and no longer fresh; nothing else is shown until a new reply arrives. An
-// open career view asks again once no further change came for
-// INVALIDATION_SETTLE_MS; otherwise the next one to open does. The Roadmap and
-// Skill Gap read this one reply, so both are refreshed together.
+// request is cancelled and the copy is dropped at once. An open career view
+// shows its loading skeleton now and asks again once no further change came
+// for INVALIDATION_SETTLE_MS; otherwise the next one to open does. The Roadmap
+// and Skill Gap read this one reply, so both are refreshed together.
 onStudentDataInvalidated(() => {
   stopRequest();
-  const { analysis } = state;
-  if (analysis.status === "ready" && isAnalysis(analysis.data)) {
-    setState({ analysis: { ...analysis, savedAt: 0, refreshing: viewers > 0, error: "", errorStatus: null } });
-  } else if (analysis !== idle) {
-    setState({ analysis: idle });
-  }
+  const next = viewers > 0 ? loading : idle;
+  if (state.analysis !== next) setState({ analysis: next });
 
   clearTimeout(refetchTimer);
   refetchTimer = setTimeout(() => {
     refetchTimer = null;
     if (viewers > 0) void loadCareerAnalysis();
-    else if (!running && state.analysis.refreshing) setState({ analysis: { ...state.analysis, refreshing: false } });
+    else if (!running && state.analysis === loading) setState({ analysis: idle });
   }, INVALIDATION_SETTLE_MS);
 });
 
 async function load(student) {
   const requestGeneration = generation;
-  const previous = state.analysis;
-  const hasData = previous.status === "ready" && isAnalysis(previous.data);
   const current = new AbortController();
   controller = current;
 
-  // With something on screen, refresh in the background and keep it visible.
-  setState({
-    analysis: hasData
-      ? { ...previous, refreshing: true }
-      : { ...idle, status: "loading" },
-  });
+  // The copy on screen (if any) is hidden: the loading skeleton until the reply.
+  setState({ analysis: loading });
 
   const superseded = () => requestGeneration !== generation || currentStudent() !== student;
 
@@ -195,18 +178,8 @@ async function load(student) {
       ? failure.message
       : getApiErrorMessage(failure, "This information could not be loaded right now.");
 
-    // 401 / 403: the account may no longer see this data; do not keep showing it.
-    if (errorStatus === 401 || errorStatus === 403) {
-      setState({ analysis: { ...idle, status: "error", error, errorStatus } });
-      return;
-    }
-
-    // Temporary failure (network, timeout, 5xx, empty reply): keep a usable copy.
-    setState({
-      analysis: hasData
-        ? { ...state.analysis, status: "ready", refreshing: false, error, errorStatus }
-        : { ...idle, status: "error", error, errorStatus },
-    });
+    // The existing error state (with "Try again" except for 401).
+    setState({ analysis: { ...idle, status: "error", error, errorStatus } });
   } finally {
     if (controller === current) controller = null;
   }
@@ -227,11 +200,12 @@ export function watchCareerAnalysis() {
 
 /**
  * Shows the career analysis for the signed-in student.
- * - Copy fetched earlier in this page load (in-app navigation): shown at once;
- *   refreshed in the background when older than FRESH_FOR_MS.
+ * - Copy fetched earlier in this page load (in-app navigation): shown at once
+ *   while younger than FRESH_FOR_MS; otherwise requested again.
  * - Nothing in memory (first visit, or after a browser reload): loading state,
  *   then the backend reply.
- * - force (Refresh / Try again): always requested again; the copy stays visible.
+ * - force (Try again): always requested again.
+ * - Every request shows the loading state until its reply (see load).
  * - Nothing happens while authentication is not ready, and a request that is
  *   already running is never duplicated.
  */
